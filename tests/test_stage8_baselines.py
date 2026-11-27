@@ -287,8 +287,9 @@ class TestStage8Baselines(unittest.TestCase):
             self.assertFalse(i6["has_shading_cond"])
 
     # ---- Launcher + Pipeline + Suite Summary ----
-    def test_launch_run_all_and_all_7_experiments_registered(self):
-        self.assertEqual(len(run_suite.DEFAULT_EXPERIMENTS), 7)
+    def test_launch_run_all_and_all_8_experiments_registered(self):
+        self.assertEqual(len(run_suite.DEFAULT_EXPERIMENTS), 8)
+        self.assertIn("exp08_sca_v2", run_suite.DEFAULT_EXPERIMENTS)
         with tempfile.TemporaryDirectory() as tmp:
             res = Path(tmp) / "resources"
             args = launch.parser().parse_args(
@@ -299,6 +300,7 @@ class TestStage8Baselines(unittest.TestCase):
             self.assertIn("--processes", cmd)
             self.assertEqual(cmd[cmd.index("--processes") + 1], "8")
             self.assertIn('"device=0,1,2,3,4,5,6,7"', cmd)
+            self.assertIn("exp08_sca_v2", cmd)
 
     def test_suite_summary_writer_outputs_csv_and_md(self):
         with tempfile.TemporaryDirectory() as tmp:

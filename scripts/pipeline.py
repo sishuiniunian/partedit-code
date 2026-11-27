@@ -17,6 +17,7 @@ from common.paths import resource_paths, resolve_under
 
 EXPERIMENTS = (
     'exp07_sca_v1',
+    'exp08_sca_v2',
     'exp01_rgb_precolor',
     'exp02_text_lora',
     'exp03_paint_anything',
@@ -231,6 +232,10 @@ def plan(args):
             # Experiment-specific switches & sidecars
             if method == 'sca_v1':
                 command.append('--use_spatial_color_cond')
+            elif method == 'sca_v2':
+                command.append('--use_spatial_color_v2')
+                if sidecar_cache is not None:
+                    command += ['--shading_cache_dir', str(sidecar_cache)]
             elif method == 'rgb_precolor' and sidecar_cache is not None:
                 command += ['--sidecar_cache_dir', str(sidecar_cache), '--sidecar_mode', 'precolor']
             elif method == 'implicit_color_token':
@@ -283,6 +288,8 @@ def plan(args):
             worker_args += ['--lora', str(checkpoint), '--keep_source', '--cpu_offload']
             if method == 'sca_v1':
                 worker_args.append('--use_spatial_color_cond')
+            elif method == 'sca_v2':
+                worker_args.append('--use_spatial_color_v2')
             elif method == 'rgb_precolor':
                 worker_args += ['--precolor-mode', config['precolor_mode']]
             elif method == 'implicit_color_token':

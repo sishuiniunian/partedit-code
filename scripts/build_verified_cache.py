@@ -298,6 +298,8 @@ def run_worker(args) -> None:
         pipe = _load_text_and_vae_pipe(model_root, need_vae=True)
     elif mode == "paint_anything_prompt":
         pipe = _load_text_and_vae_pipe(model_root, need_vae=False)
+    elif mode == "shading":
+        pipe = None
     else:
         pipe = _load_vae_pipe(model_root)
 
@@ -419,6 +421,24 @@ def run_worker(args) -> None:
                         "prompt_emb": prompt_emb,
                         "pooled_prompt_emb": pooled,
                         "text_ids": text_ids,
+                    },
+                    dest,
+                )
+
+            elif mode == "shading":
+                import patch_part_edit_modules as pem
+                with Image.open(resolve_under(dataset_root, row["flux_fill_image"])) as im:
+                    src_img = resize_div16(im.convert("RGB"), max_pixels=args.max_pixels)
+                width, height = src_img.size
+                with Image.open(resolve_under(dataset_root, row["flux_fill_mask"])) as im:
+                    s_tok = pem.extract_spatial_shading_tokens(src_img, im, width=width, height=height)
+                _save_atomic(
+                    {
+                        "sample_id": sid,
+                        "prompt": row["prompt"],
+                        "height": height,
+                        "width": width,
+                        "spatial_shading_tokens": s_tok,
                     },
                     dest,
                 )
@@ -554,7 +574,7 @@ def main() -> None:
     p.add_argument(
         "--mode",
         required=True,
-        choices=["base", "precolor", "swatch", "ctrl", "paint_anything_prompt", "paint_anything_anchors"],
+        choices=["base", "precolor", "swatch", "ctrl", "shading", "paint_anything_prompt", "paint_anything_anchors"],
     )
     p.add_argument("--resources", type=Path, required=True)
     p.add_argument("--dataset", default="blender")

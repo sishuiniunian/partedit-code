@@ -34,6 +34,7 @@ from common.progress import atomic_write_json
 
 DEFAULT_EXPERIMENTS = [
     "exp07_sca_v1",
+    "exp08_sca_v2",
     "exp01_rgb_precolor",
     "exp04_color_token",
     "exp06_vae_swatch",
@@ -239,7 +240,23 @@ def ensure_caches_for_experiment(
     sidecar_dir: Optional[Path] = None
     anchor_dir: Optional[Path] = None
 
-    if method == "rgb_precolor":
+    if method == "sca_v2":
+        sidecar_dir = paths["root"] / f"cache/{dataset}/shading_sidecar{limit_suffix}"
+        cmd = [
+            sys.executable, str(ROOT / "scripts/build_verified_cache.py"),
+            "--mode", "shading",
+            "--resources", str(paths["root"]),
+            "--dataset", dataset,
+            "--split", "train",
+            "--output", str(sidecar_dir),
+            "--num-shards", str(processes),
+            "--memory-budget-gib", str(memory_budget_gib),
+        ]
+        if limit is not None:
+            cmd += ["--limit", str(limit)]
+        run_step(cmd, log_dir / "cache_shading.log", "cache:shading (SCA-V2)")
+
+    elif method == "rgb_precolor":
         precolor_mode = exp_cfg.get("precolor_mode", "rgb_replace")
         sidecar_dir = paths["root"] / f"cache/{dataset}/precolor_{precolor_mode}_sidecar{limit_suffix}"
         cmd = [

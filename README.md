@@ -13,12 +13,13 @@
 | 顺序 | 实验 ID (`--exp`) | 方法键 | 核心对比范式 | 新增参数 | 8×4090-24G 训练策略 |
 | :---: | :--- | :--- | :--- | :---: | :--- |
 | 1 | `exp07_sca_v1` | `sca_v1` | **Ours (SCA-V1)**：3D CIELAB → MLP → 粗 Mask 空间残差注入 | ~0.40M | `sft:train`（共享缓存，仅驻留 FP8 DiT） |
-| 2 | `exp01_rgb_precolor` | `rgb_precolor` | 像素级 RGB 预涂色（0 架构改动最朴素基线） | 0 | `sft:train`（共享缓存 + 4GB 预涂旁路） |
-| 3 | `exp04_color_token` | `implicit_color_token` | 隐式 Color Token 序列拼接（无 AdaLN / 无 Fourier） | ~4.21M | `sft:train`（共享缓存） |
-| 4 | `exp06_vae_swatch` | `vae_swatch` | 纯色参考图过冻结 FLUX VAE 扩充至 96 通道 | ~0.20M | `sft:train`（共享缓存 + 4GB 色卡旁路） |
-| 5 | `exp03_paint_anything` | `paint_anything` | `<color> #HEX </color>` 标签 + 高噪声（σ ≥ 0.8）纯色锚点 | 0 | `sft:train`（标签缓存 + 4096 纯色锚点池） |
-| 6 | `exp05_controlnet` | `color_controlnet` | 前 2 层并行 ControlNet（384 维防纯黑歧义输入） | ~226M | `sft:train`（共享缓存 + 4GB 控制图旁路） |
-| 7 | `exp02_text_lora` | `text_lora` | T5-XXL + CLIP-L + DiT 在线联合 BF16 LoRA | ~13.8M | `text_train.py`（CPU 卸载冻结文本权重） |
+| 2 | `exp08_sca_v2` | `sca_v2` | **Ours (SCA-V2)**：3D CIELAB + 相对明度 `S_token` → MLP(4→128→3072) | ~0.40M | `sft:train`（共享缓存 + 132MB 明度旁路） |
+| 3 | `exp01_rgb_precolor` | `rgb_precolor` | 像素级 RGB 预涂色（0 架构改动最朴素基线） | 0 | `sft:train`（共享缓存 + 4GB 预涂旁路） |
+| 4 | `exp04_color_token` | `implicit_color_token` | 隐式 Color Token 序列拼接（无 AdaLN / 无 Fourier） | ~4.21M | `sft:train`（共享缓存） |
+| 5 | `exp06_vae_swatch` | `vae_swatch` | 纯色参考图过冻结 FLUX VAE 扩充至 96 通道 | ~0.20M | `sft:train`（共享缓存 + 4GB 色卡旁路） |
+| 6 | `exp03_paint_anything` | `paint_anything` | `<color> #HEX </color>` 标签 + 高噪声（σ ≥ 0.8）纯色锚点 | 0 | `sft:train`（标签缓存 + 4096 纯色锚点池） |
+| 7 | `exp05_controlnet` | `color_controlnet` | 前 2 层并行 ControlNet（384 维防纯黑歧义输入） | ~226M | `sft:train`（共享缓存 + 4GB 控制图旁路） |
+| 8 | `exp02_text_lora` | `text_lora` | T5-XXL + CLIP-L + DiT 在线联合 BF16 LoRA | ~13.8M | `text_train.py`（CPU 卸载冻结文本权重） |
 
 ### 宿主机硬件与存储建议
 

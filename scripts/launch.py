@@ -14,6 +14,7 @@ from common.paths import resource_paths
 
 ALL_EXPERIMENTS = [
     'exp07_sca_v1',
+    'exp08_sca_v2',
     'exp01_rgb_precolor',
     'exp04_color_token',
     'exp06_vae_swatch',
