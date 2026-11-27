@@ -1,6 +1,7 @@
 # Part_Edit_Experiments — 7 组控制变量基线全自动 8×4090-24G 实验工程
 
-> **面向接手部署的 AI / 开发者**：本文档是一份**端到端零猜测操作手册**。只要按下面 4 个步骤完成代码拉取、资源放置、Docker 镜像构建与预检，最后执行**一条 Bash 命令**，系统就会在 **8×RTX 4090 (24 GiB)** 上自动完成：
+- **面向接手部署的 AI / 开发者**：本文档是一份**端到端零猜测操作手册**。
+- **目标色标注算法说明与方法对比**：详见 [`docs/COLOR_EXTRACTION_METHOD.md`](docs/COLOR_EXTRACTION_METHOD.md) 与 [`common/color_extractor.py`](common/color_extractor.py)（`Ours-Lite` 受光漫反射外观色提取算法、对比 Paint-Anything / ColourCrafter 实测数据，以及原始 Blender Albedo 备份说明）。
 >
 > **共享缓存构建与校验 → 实验 1（8卡训练 → 8卡并行推理 → 全量评测 → 更新汇总表）→ 实验 2 → … → 实验 7（全自动连续运行不停歇，支持断电/中断自动续跑）**。
 

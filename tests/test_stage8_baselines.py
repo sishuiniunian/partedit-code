@@ -330,6 +330,26 @@ class TestStage8Baselines(unittest.TestCase):
             self.assertIn("exp07_sca_v1", md)
             self.assertIn("8.67", md)
 
+    def test_ours_lite_color_extractor_resists_shadow_and_specular(self):
+        from common.color_extractor import extract_diffuse_color_with_diagnostics, _ciede2000_single
+        from skimage.color import rgb2lab
+
+        base = np.array([200, 42, 58], dtype=np.float64)
+        H, W = 96, 96
+        yy, xx = np.mgrid[0:H, 0:W]
+        mask = ((xx - 48) ** 2 + (yy - 48) ** 2) <= 36 ** 2
+        img = np.zeros((H, W, 3), dtype=np.float64)
+        shade = np.clip(0.35 + 0.72 * ((xx - 12) / 72.0), 0.25, 1.02)
+        img[mask] = base[None, :] * shade[mask, None]
+        spec = (((xx - 66) ** 2 + (yy - 34) ** 2) <= 12 ** 2) & mask
+        img[spec] = np.clip(img[spec] * 0.2 + 255.0 * 0.8, 0, 255)
+        diag = extract_diffuse_color_with_diagnostics(np.clip(img, 0, 255).astype(np.uint8), mask)
+        base_lab = rgb2lab(base.reshape(1, 1, 3) / 255.0).reshape(3)
+        de = _ciede2000_single(np.asarray(diag["lab"]), base_lab)
+        self.assertLess(de, 8.0)
+        self.assertGreater(diag["specular_dropped"], 0)
+        self.assertLess(diag["de_band"], 5.0)
+
 
 if __name__ == "__main__":
     unittest.main()
