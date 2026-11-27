@@ -297,10 +297,10 @@ class TestStage8Baselines(unittest.TestCase):
             )
             cmd = launch.docker_command(args)
             self.assertIn("scripts/run_suite.py", cmd)
+            self.assertIn("exp08_sca_v2", cmd)
             self.assertIn("--processes", cmd)
             self.assertEqual(cmd[cmd.index("--processes") + 1], "8")
             self.assertIn('"device=0,1,2,3,4,5,6,7"', cmd)
-            self.assertIn("exp08_sca_v2", cmd)
 
     def test_suite_summary_writer_outputs_csv_and_md(self):
         with tempfile.TemporaryDirectory() as tmp:

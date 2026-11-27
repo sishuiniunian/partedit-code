@@ -431,7 +431,8 @@ def run_worker(args) -> None:
                     src_img = resize_div16(im.convert("RGB"), max_pixels=args.max_pixels)
                 width, height = src_img.size
                 with Image.open(resolve_under(dataset_root, row["flux_fill_mask"])) as im:
-                    s_tok = pem.extract_spatial_shading_tokens(src_img, im, width=width, height=height)
+                    msk_img = im.convert("L")
+                s_tok = pem.extract_spatial_shading_tokens(src_img, msk_img, width=width, height=height)
                 _save_atomic(
                     {
                         "sample_id": sid,

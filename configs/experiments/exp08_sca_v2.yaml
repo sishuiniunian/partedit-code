@@ -2,7 +2,7 @@ experiment: exp08_sca_v2
 method: sca_v2
 dataset: blender
 base_cache: cache/blender/keep_source_verified
-shading_cache: cache/blender/shading_sidecar
+sidecar_cache: cache/blender/shading_sidecar
 training:
   epochs: 20
   micro_batch_size: 1

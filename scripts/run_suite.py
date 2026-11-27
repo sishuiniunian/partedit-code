@@ -254,7 +254,7 @@ def ensure_caches_for_experiment(
         ]
         if limit is not None:
             cmd += ["--limit", str(limit)]
-        run_step(cmd, log_dir / "cache_shading.log", "cache:shading (SCA-V2)")
+        run_step(cmd, log_dir / "cache_shading.log", "cache:shading (S_token)")
 
     elif method == "rgb_precolor":
         precolor_mode = exp_cfg.get("precolor_mode", "rgb_replace")
