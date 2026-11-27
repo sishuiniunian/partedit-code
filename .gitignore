@@ -1,0 +1,16 @@
+__pycache__/
+*.pyc
+.env
+*.local.json
+*.local.md
+*.local.env
+resources/
+outputs/
+.venv/
+*.tar
+*.tar.gz
+*.safetensors
+*.pth
+*.pt
+.pytest_cache/
+reports/

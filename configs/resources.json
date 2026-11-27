@@ -1,0 +1,130 @@
+{
+  "schema_version": 2,
+  "status": "local_bundle_supported_hf_not_configured",
+  "resource_root_env": "PART_EDIT_RESOURCES",
+  "dataset_install_subdir": "datasets/blender",
+  "dataset_bundle_index": "dataset/bundle_index.json",
+  "dataset_bundle_schema_version": 1,
+  "dataset": {
+    "repo_id": "ZiYu1510/partedit",
+    "revision": null,
+    "repo_type": "dataset",
+    "required_components": [
+      "images",
+      "manifests",
+      "exact_masks"
+    ],
+    "optional_components": [
+      "base_cache",
+      "sca_v2_shading_cache"
+    ],
+    "checksums_manifest": null,
+    "index_sha256": "7d5bea9a67d6a7ce524520db2695f5358c8294d818d317989130e101424b8101"
+  },
+  "reference_model": {
+    "repo_id": null,
+    "revision": null,
+    "repo_type": "model",
+    "checkpoint": "epoch-19.safetensors",
+    "role": "historical_sca_v2_reference_not_a_matched_new_training_run"
+  },
+  "official_models": [
+    {
+      "repo_id": "black-forest-labs/FLUX.1-Fill-dev",
+      "revision": null,
+      "files": [
+        {
+          "path": "flux1-fill-dev.safetensors",
+          "remote_path": "flux1-fill-dev.safetensors",
+          "sha256": null
+        }
+      ],
+      "remote_layout_verified": false
+    },
+    {
+      "repo_id": "black-forest-labs/FLUX.1-dev",
+      "revision": null,
+      "remote_layout_verified": false,
+      "files": [
+        {
+          "path": "ae.safetensors",
+          "remote_path": "ae.safetensors",
+          "sha256": null
+        },
+        {
+          "path": "text_encoder/model.safetensors",
+          "remote_path": "text_encoder/model.safetensors",
+          "sha256": null
+        },
+        {
+          "path": "text_encoder_2/model-00001-of-00002.safetensors",
+          "remote_path": "text_encoder_2/model-00001-of-00002.safetensors",
+          "sha256": null
+        },
+        {
+          "path": "text_encoder_2/model-00002-of-00002.safetensors",
+          "remote_path": "text_encoder_2/model-00002-of-00002.safetensors",
+          "sha256": null
+        },
+        {
+          "path": "tokenizer/merges.txt",
+          "remote_path": "tokenizer/merges.txt",
+          "sha256": null
+        },
+        {
+          "path": "tokenizer/special_tokens_map.json",
+          "remote_path": "tokenizer/special_tokens_map.json",
+          "sha256": null
+        },
+        {
+          "path": "tokenizer/tokenizer_config.json",
+          "remote_path": "tokenizer/tokenizer_config.json",
+          "sha256": null
+        },
+        {
+          "path": "tokenizer/vocab.json",
+          "remote_path": "tokenizer/vocab.json",
+          "sha256": null
+        },
+        {
+          "path": "tokenizer_2/spiece.model",
+          "remote_path": "tokenizer_2/spiece.model",
+          "sha256": null
+        },
+        {
+          "path": "tokenizer_2/tokenizer.json",
+          "remote_path": "tokenizer_2/tokenizer.json",
+          "sha256": null
+        },
+        {
+          "path": "tokenizer_2/special_tokens_map.json",
+          "remote_path": "tokenizer_2/special_tokens_map.json",
+          "sha256": null
+        },
+        {
+          "path": "tokenizer_2/tokenizer_config.json",
+          "remote_path": "tokenizer_2/tokenizer_config.json",
+          "sha256": null
+        }
+      ]
+    }
+  ],
+  "metric_weights": {
+    "files": [
+      {
+        "path": "alexnet-owt-7be5be79.pth",
+        "remote_path": "metrics/alexnet-owt-7be5be79.pth",
+        "sha256": "7be5be791159472b1fbf3c69796f7cb30dca7ad8466c2df70058c37116cdee02"
+      },
+      {
+        "path": "lpips_alex_lin.pth",
+        "remote_path": "metrics/lpips_alex_lin.pth",
+        "sha256": "df73285e35b22355a2df87cdb6b70b343713b667eddbda73e1977e0c860835c0"
+      }
+    ],
+    "download_sources": null,
+    "repo_id": "ZiYu1510/partedit",
+    "revision": null,
+    "repo_type": "dataset"
+  }
+}

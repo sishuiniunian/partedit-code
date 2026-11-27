@@ -1,0 +1,14 @@
+mode: sequential_experiments_all_eight_gpus
+gpu_indices: [0, 1, 2, 3, 4, 5, 6, 7]
+processes_per_gpu: 1
+requested_world_size: 8
+target_process_resident_peak_gib: [22, 23]
+allocator_budget_gib: 22.4
+micro_batch_size_per_gpu: 1
+gradient_accumulation_steps: 1
+effective_global_batch: 8
+resolution_policy: preserve_same_resolution_across_methods
+memory_tuning: selective_gradient_checkpointing
+uncheckpointed_single_blocks_single_gpu_rgb_validated: 8
+dummy_memory_allocations: false
+validation_status: rgb_single_gpu_22_546875_gib_passed_eight_gpu_communication_not_validated

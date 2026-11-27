@@ -1,0 +1,90 @@
+{
+  "description": "Copied into independent project; bootstrap/local-path changes are applied to copies only.",
+  "files": [
+    {
+      "source": "04_training/train.py",
+      "destination": "training/train.py",
+      "source_sha256": "2ce9b318e209daa4fc45d546ea176443b79af69bd17c380d68a84f73aef7e722",
+      "copied_sha256": "7437dd499659dbdf9bb9872a79ca936384dbea30993205c55d23b227e13b05e1",
+      "modified_copy": true
+    },
+    {
+      "source": "04_training/patch_keep_source.py",
+      "destination": "training/patch_keep_source.py",
+      "source_sha256": "19662cdcfda564d983212d65c85edb060e5890513148f8c5d2d83e113177f0ef",
+      "copied_sha256": "19662cdcfda564d983212d65c85edb060e5890513148f8c5d2d83e113177f0ef",
+      "modified_copy": false
+    },
+    {
+      "source": "04_training/patch_part_edit_modules.py",
+      "destination": "training/patch_part_edit_modules.py",
+      "source_sha256": "fc83564bcc582ac69d8fc9bb212b899592818a6988df4029603f50738aa563bb",
+      "copied_sha256": "fc83564bcc582ac69d8fc9bb212b899592818a6988df4029603f50738aa563bb",
+      "modified_copy": false
+    },
+    {
+      "source": "04_training/test_part_edit_modules.py",
+      "destination": "training/test_part_edit_modules.py",
+      "source_sha256": "9988b828c83695bdbb52ca00660cb4a8ed17dad81413cf132b6cb8a29e6364fb",
+      "copied_sha256": "906f2f354fd00ea82017c38fa9eb98029d03ca72d72d70795ec0adfb7955875a",
+      "modified_copy": true
+    },
+    {
+      "source": "05_inference_eval/infer.py",
+      "destination": "evaluation/infer.py",
+      "source_sha256": "b1c5ed72d425c31444378c09b13a962d8023db9a0e06190ff260da1e728109f0",
+      "copied_sha256": "35b76a3f6d2992918a4c30da0c1509eb6c5709e4d2748e1ea03ffce952182d82",
+      "modified_copy": true
+    },
+    {
+      "source": "05_inference_eval/evaluate.py",
+      "destination": "evaluation/evaluate.py",
+      "source_sha256": "4adcac59f6840cab42a56b60a245f853382349d08e11ead35790b8b36ba46bb2",
+      "copied_sha256": "47d9c238f3e5c40b1f73eeda80a0715c75e22bdefe7593fef833b4e6517ef95c",
+      "modified_copy": true
+    },
+    {
+      "source": "05_inference_eval/metrics_core.py",
+      "destination": "evaluation/metrics_core.py",
+      "source_sha256": "936081cdeed1c55adc8e22c1e4c0ba89acbc987397ae0431fc948bcbc9c48f9c",
+      "copied_sha256": "936081cdeed1c55adc8e22c1e4c0ba89acbc987397ae0431fc948bcbc9c48f9c",
+      "modified_copy": false
+    },
+    {
+      "source": "05_inference_eval/lpips_local.py",
+      "destination": "evaluation/lpips_local.py",
+      "source_sha256": "3b894ad9be9a88e084415ef878ad2884c67fe45dead3c799e7d85c99aded2f36",
+      "copied_sha256": "5b47ed30891d598c1b9f76333856325ae50fff5289eb55e2184a9e43db9c8b8f",
+      "modified_copy": true
+    },
+    {
+      "source": "05_inference_eval/test_metrics.py",
+      "destination": "evaluation/test_metrics.py",
+      "source_sha256": "750f3f1d085a0648d625f9eab63863e1aed59b1913f96a05d95581159dd365b1",
+      "copied_sha256": "750f3f1d085a0648d625f9eab63863e1aed59b1913f96a05d95581159dd365b1",
+      "modified_copy": false
+    }
+  ],
+  "copy_changes": [
+    "vendored framework bootstrap",
+    "explicit local model root and disabled implicit download",
+    "remove legacy multi-rank GPU remapping",
+    "strict exact-mask and image-size evaluation",
+    "inference exits nonzero on failures",
+    "metric weights from new resource root",
+    "weight-only continuation is not exact training resume"
+  ],
+  "stage4_copy_changes": [
+    "seed argument and deterministic seed initialization",
+    "preserve canonical sample IDs",
+    "per-record exact-mask paths for evaluation",
+    "missing predictions and empty exact masks fail evaluation"
+  ],
+  "stage5_copy_changes": [
+    "optional PyTorch allocator budget on inference"
+  ],
+  "stage6_copy_changes": [
+    "optional shared RGB precolor conditioning at inference",
+    "rank-local allocator budget and selective activation checkpointing at training"
+  ]
+}
