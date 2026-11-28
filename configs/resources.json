@@ -1,13 +1,13 @@
 {
   "schema_version": 2,
-  "status": "local_bundle_supported_hf_not_configured",
+  "status": "hf_dataset_and_metrics_published",
   "resource_root_env": "PART_EDIT_RESOURCES",
   "dataset_install_subdir": "datasets/blender",
   "dataset_bundle_index": "dataset/bundle_index.json",
   "dataset_bundle_schema_version": 1,
   "dataset": {
     "repo_id": "ZiYu1510/partedit",
-    "revision": null,
+    "revision": "e1251cac8484cd98e4a7ad324f9206f4163df8fa",
     "repo_type": "dataset",
     "required_components": [
       "images",
@@ -124,7 +124,7 @@
     ],
     "download_sources": null,
     "repo_id": "ZiYu1510/partedit",
-    "revision": null,
+    "revision": "e1251cac8484cd98e4a7ad324f9206f4163df8fa",
     "repo_type": "dataset"
   }
 }

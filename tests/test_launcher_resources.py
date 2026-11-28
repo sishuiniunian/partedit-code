@@ -109,8 +109,12 @@ class LauncherResourceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'checksum'):install_bundle(index,out)
 
     def test_unpublished_hf_repo_fails_before_download(self):
+        cfg = json.loads((ROOT/'configs/resources.json').read_text(encoding='utf-8'))
+        cfg['dataset']['revision'] = None
+        tmp_cfg = self.root / 'unpublished_resources.json'
+        tmp_cfg.write_text(json.dumps(cfg), encoding='utf-8')
         with self.assertRaisesRegex(ValueError,'not published/configured'):
-            prepare(ROOT/'configs/resources.json',self.root/'empty','dataset')
+            prepare(tmp_cfg,self.root/'empty','dataset')
         self.assertFalse((self.root/'empty').exists())
 
     def test_rgb_plan_has_no_color_adapter_and_does_not_render_images(self):
