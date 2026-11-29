@@ -128,6 +128,7 @@ class PaintAnythingAnchorDataset(torch.utils.data.Dataset):
         if not 0.0 <= float(anchor_prob) <= 1.0:
             raise ValueError(f"anchor_prob must be in [0, 1], got {anchor_prob}")
         self.base_dataset = base_dataset
+        self.load_from_cache = getattr(base_dataset, "load_from_cache", bool(cached_mode))
         self.anchor_prob = float(anchor_prob)
         self.anchor_resolution = int(anchor_resolution)
         self.anchor_min_rgb_dist = float(anchor_min_rgb_dist)
@@ -446,8 +447,9 @@ def _extract_clean_block_state_dict(src_block: nn.Module, target_dtype: torch.dt
     for param_name, param in src_block.named_parameters():
         if ".lora_" in param_name or ".base_layer." in param_name:
             continue
-        if param_name not in clean:
-            clean[param_name] = param.detach().to(device="cpu", dtype=target_dtype).clone()
+        clean_name = param_name.replace(".module.", ".")
+        if clean_name not in clean:
+            clean[clean_name] = param.detach().to(device="cpu", dtype=target_dtype).clone()
     return clean
 
 

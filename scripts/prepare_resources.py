@@ -99,7 +99,9 @@ def prepare(config, root, only, bundle=None, offline=False):
             fetch_file(dataset,revision,remote,index_path,dataset['index_sha256'],offline)
             index = json.loads(index_path.read_text())
             for shard in index['shards']:
-                fetch_file(dataset,revision,shard['path'],resolve_under(index_path.parent,shard['path']),shard['sha256'],offline)
+                remote_prefix = Path(remote).parent
+                remote_shard = (remote_prefix / shard['path']).as_posix() if str(remote_prefix) not in ('', '.') else shard['path']
+                fetch_file(dataset,revision,remote_shard,resolve_under(index_path.parent,shard['path']),shard['sha256'],offline)
         else: index_path = Path(bundle)
         destination = resolve_under(paths['root'],config['dataset_install_subdir'])
         result['dataset'] = install_bundle(index_path,destination)

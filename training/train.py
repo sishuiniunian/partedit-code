@@ -198,7 +198,7 @@ def main():
     configure_models()
     accelerate.utils.set_seed(args.seed)
 
-    kwargs_handlers = [accelerate.DistributedDataParallelKwargs(find_unused_parameters=args.find_unused_parameters)]
+    kwargs_handlers = [accelerate.DistributedDataParallelKwargs(find_unused_parameters=bool(args.find_unused_parameters or args.use_color_controlnet))]
     if args.ddp_backend != "nccl":
         kwargs_handlers.append(accelerate.InitProcessGroupKwargs(backend=args.ddp_backend, timeout=timedelta(seconds=3600)))
 

@@ -166,12 +166,14 @@ def _load_text_and_vae_pipe(model_root: Path, need_vae: bool = True):
 
 def _encode_prompt(pipe, prompt: str):
     import torch
+    from diffsynth.pipelines.flux_image import FluxImageUnit_PromptEmbedder
 
+    embedder = FluxImageUnit_PromptEmbedder()
     with torch.no_grad():
-        pooled = pipe.prompter.encode_prompt_using_clip(
+        pooled = embedder.encode_prompt_using_clip(
             prompt, text_encoder=pipe.text_encoder_1, tokenizer=pipe.tokenizer_1, max_length=77, device="cuda"
         )
-        prompt_emb = pipe.prompter.encode_prompt_using_t5(
+        prompt_emb = embedder.encode_prompt_using_t5(
             prompt, text_encoder=pipe.text_encoder_2, tokenizer=pipe.tokenizer_2, max_length=512, device="cuda"
         )
         text_ids = torch.zeros(prompt_emb.shape[0], prompt_emb.shape[1], 3, dtype=torch.bfloat16)
