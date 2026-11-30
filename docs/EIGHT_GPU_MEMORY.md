@@ -42,3 +42,16 @@ RGB 单卡实际训练进程峰值 22.546875 GiB；详细结果见 `reports/stag
 ②使用 BF16 在线 T5/CLIP，不能复用旧文本 embedding。冻结文本线性底模卸载到 CPU，
 各卡保留自己的 trainable LoRA 与图像副本。CPU RAM/PCIe 开销计入正式吞吐验收。
 单卡结果不能代替八卡 NCCL/bucket 开销检查；参数以 `BASELINE02.md` 与本地验收报告为准。
+
+## 统一 20.5–22.5 GiB（24 GiB 物理卡安全 + 防低利用率误杀）标定
+
+为兼顾 24 GiB 物理 RTX 4090（`23.99 GiB`）零 OOM 余量，以及集群防低显存利用率误杀（训练期持续 ≥ 20 GiB），
+现统一采用以下配置：
+
+- **分配器抗碎片**：在 `docker/Dockerfile` 与 `scripts/launch.py` 默认启用 `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True`，消除 `1024×1024`（4096 tokens）与 `1200×800`（3750 tokens）混合分辨率交替造成的缓存块碎片。
+- **统一 allocator 上限**：全部 8 组 YAML 统一设为 `memory_budget_gib: 22.0`（`launch.py` / `run_suite.py` 默认不再硬编码 `22.4` 覆盖 YAML），并统一限制 `set_per_process_memory_fraction <= 0.94`。
+- **各实验选择性梯度检查点档位（不改 batch / 分辨率 / 结构，无假张量填充）**：
+  - `exp07_sca_v1` / `exp08_sca_v2` / `exp01_rgb_precolor` / `exp03_paint_anything` / `exp04_color_token` / `exp06_vae_swatch`：`uncheckpointed_single_blocks: 6`（2 卡 DDP 混合分辨率实测 `nvidia-smi` 稳态 `21.08–21.14 GiB`，8 卡预估 `21.5–21.9 GiB`）。
+  - `exp02_text_lora`：`uncheckpointed_single_blocks: 5`（2 卡 DDP 实测稳态 `21.15–21.17 GiB`、峰值 `21.60 GiB`，8 卡预估 `21.6–22.3 GiB`）。
+  - `exp05_controlnet`：`uncheckpointed_single_blocks: 0`（2 卡 DDP 实测稳态/峰值 `21.74–21.75 GiB`，8 卡预估 `22.1–22.5 GiB`）。
+- **推理加速与显存稳态**：`scripts/pipeline.py` 默认关闭 `--cpu_offload`（FP8 DiT + FP8 T5 常驻 GPU），单图推理从 ~53s 提速至 ~25–28s（2× 加速），显存稳态约 `17.7–20.6 GiB`（不跌至 1 GiB）。

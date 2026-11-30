@@ -210,7 +210,7 @@ def main():
     if args.memory_budget_gib is not None:
         device=accelerator.device
         total=torch.cuda.get_device_properties(device).total_memory
-        torch.cuda.set_per_process_memory_fraction(min(0.95, args.memory_budget_gib*1024**3/total),device=device)
+        torch.cuda.set_per_process_memory_fraction(min(0.94, args.memory_budget_gib*1024**3/total),device=device)
 
     if args.exclude_frozen_ddp:
         _install_exclude_frozen_ddp()
@@ -565,11 +565,15 @@ def main():
         total_wall_sec = time.time() - t_train_start
         steps_ran = max(1, int(model_logger.num_steps) - int(args.start_step))
         peak_vram_gb = torch.cuda.max_memory_allocated() / (1024 ** 3) if torch.cuda.is_available() else 0.0
+        peak_reserved_gb = torch.cuda.max_memory_reserved() / (1024 ** 3) if torch.cuda.is_available() else 0.0
         perf = {
             "total_wall_sec": round(total_wall_sec, 2),
             "steps_ran": steps_ran,
             "sec_per_step": round(total_wall_sec / steps_ran, 4),
             "peak_vram_gb": round(peak_vram_gb, 3),
+            "peak_reserved_gb": round(peak_reserved_gb, 3),
+            "memory_budget_gib": args.memory_budget_gib,
+            "uncheckpointed_single_blocks": int(args.uncheckpointed_single_blocks),
             "num_processes": int(accelerator.num_processes),
         }
         os.makedirs(args.output_path, exist_ok=True)

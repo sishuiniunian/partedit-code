@@ -17,7 +17,7 @@ from diffsynth.pipelines.flux_image import FluxImagePipeline, ModelConfig
 from diffsynth.diffusion.base_pipeline import PipelineUnit
 from text_lora import inspect_bundle, load_online_text, load_text_weights
 import patch_keep_source
-from infer import FP8_CPU_OFFLOAD, read_jsonl, sample_id, sha256_file
+from infer import FP8, read_jsonl, sample_id, sha256_file
 
 
 class OnlinePromptUnit(PipelineUnit):
@@ -41,7 +41,7 @@ def main():
     p.add_argument('--steps',type=int,default=30)
     p.add_argument('--guidance',type=float,default=3.5)
     p.add_argument('--seed',type=int,default=42)
-    p.add_argument('--memory-budget-gib',type=float,default=22.4)
+    p.add_argument('--memory-budget-gib',type=float,default=22.0)
     p.add_argument('--num-shards',type=int,default=1)
     p.add_argument('--shard-index',type=int,default=0)
     args=p.parse_args()
@@ -50,11 +50,11 @@ def main():
     if args.num_shards==1 and args.out.exists():raise ValueError('Use a new inference output directory')
     spec=inspect_bundle(args.checkpoint)
     total=torch.cuda.get_device_properties(0).total_memory
-    torch.cuda.set_per_process_memory_fraction(args.memory_budget_gib*1024**3/total)
+    torch.cuda.set_per_process_memory_fraction(min(0.94, args.memory_budget_gib*1024**3/total))
     models=configure_models()
     patch_keep_source.apply()
     pipe=FluxImagePipeline.from_pretrained(torch_dtype=torch.bfloat16,device='cuda',model_configs=[
-        ModelConfig(path=str(models/'black-forest-labs/FLUX.1-Fill-dev/flux1-fill-dev.safetensors'),**FP8_CPU_OFFLOAD),
+        ModelConfig(path=str(models/'black-forest-labs/FLUX.1-Fill-dev/flux1-fill-dev.safetensors'),**FP8),
         ModelConfig(path=str(models/'black-forest-labs/FLUX.1-dev/ae.safetensors'))],
         tokenizer_1_config=None,tokenizer_2_config=None)
     pipe.flux_fill_keep_source=True

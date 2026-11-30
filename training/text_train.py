@@ -138,7 +138,7 @@ def main():
     p.add_argument('--text-rank', type=int, default=16)
     p.add_argument('--dit-lr', type=float, default=1e-4)
     p.add_argument('--text-lr', type=float, default=5e-5)
-    p.add_argument('--memory-budget-gib', type=float, default=22.4)
+    p.add_argument('--memory-budget-gib', type=float, default=22.0)
     p.add_argument('--uncheckpointed-single-blocks', type=int, default=0)
     args = p.parse_args()
     world = int(os.environ.get('WORLD_SIZE', '1')); rank = int(os.environ.get('RANK', '0'))
@@ -179,7 +179,9 @@ def main():
     payload = [None]
     if rank==0:
         try:
-            hashes = [digest(file) for file in files]
+            from concurrent.futures import ThreadPoolExecutor
+            with ThreadPoolExecutor(max_workers=min(8, max(1, len(files)))) as pool:
+                hashes = list(pool.map(digest, files))
             if hashes != [item['sha256'] for item in provenance['samples']]:
                 raise ValueError('Cache checksum mismatch')
             base = model_root/'black-forest-labs'

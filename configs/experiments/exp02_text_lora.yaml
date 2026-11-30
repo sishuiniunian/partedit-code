@@ -17,9 +17,9 @@ training:
   max_pixels: 1048576
   workers: 2
   requested_world_size: 8
-  memory_budget_gib: 22.8
-  uncheckpointed_single_blocks: 7
-  memory_tuning_status: single_gpu_7blocks_22_74gib_validated_eight_gpu_tuned_to_5
+  memory_budget_gib: 22.0
+  uncheckpointed_single_blocks: 5
+  memory_tuning_status: unified_20_22gib_nvml_expandable_segments_5blocks_validated
 inference:
   steps: 30
   guidance: 3.5

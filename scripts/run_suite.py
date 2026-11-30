@@ -359,7 +359,7 @@ def run_single_experiment(
     method = exp_cfg["method"]
     dataset = exp_cfg["dataset"]
     epochs = int(args.epochs if args.epochs is not None else exp_cfg["training"]["epochs"])
-    memory_budget = float(args.memory_budget_gib or exp_cfg["training"].get("memory_budget_gib", 22.4))
+    memory_budget = float(args.memory_budget_gib if args.memory_budget_gib is not None else exp_cfg["training"].get("memory_budget_gib", 22.0))
 
     exp_rec = state["experiments"].setdefault(
         exp_name,
@@ -450,7 +450,12 @@ def run_single_experiment(
             if not latest_bundle:
                 raise RuntimeError(f"No exported step-* checkpoint bundle found in {active_lora_dir}")
             checkpoint_rel = str(latest_bundle[1].relative_to(paths["root"]))
-            exp_rec["train_perf"] = _load_json_if_exists(active_lora_dir / "training_report.json")
+            tp = _load_json_if_exists(active_lora_dir / "training_report_rank_0.json") or _load_json_if_exists(active_lora_dir / "training_report.json")
+            if tp and "peak_vram_gb" not in tp and "peak_allocated_gib" in tp:
+                tp["peak_vram_gb"] = round(float(tp["peak_allocated_gib"]), 3)
+            if tp and "peak_reserved_gb" not in tp and "peak_reserved_gib" in tp:
+                tp["peak_reserved_gb"] = round(float(tp["peak_reserved_gib"]), 3)
+            exp_rec["train_perf"] = tp
     else:
         target_ckpt = lora_dir / f"epoch-{epochs - 1}.safetensors"
         if target_ckpt.is_file():
@@ -573,7 +578,7 @@ def main() -> None:
     p.add_argument("--epochs", type=int, help="Override epochs for all experiments (default: per-YAML 20)")
     p.add_argument("--limit", type=int, help="Optional sample limit for fast end-to-end smoke verification")
     p.add_argument("--port", type=int, default=29501)
-    p.add_argument("--memory-budget-gib", type=float, default=22.4)
+    p.add_argument("--memory-budget-gib", type=float, default=None, help="Optional override for per-experiment YAML memory_budget_gib (default: 22.0)")
     p.add_argument("--no-lpips", action="store_true")
     p.add_argument("--prune-sidecars", action="store_true", help="Remove per-exp sidecars after each exp completes")
     p.add_argument("--stop-on-error", action="store_true", help="Abort entire suite on first experiment failure")

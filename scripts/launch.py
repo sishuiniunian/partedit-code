@@ -44,9 +44,9 @@ def parser():
             c.add_argument('--cache-source', type=Path, required=True)
             c.add_argument('--cache-files', nargs='+', required=True)
             c.add_argument('--run-id', default='sca_v1_full_smoke')
-            c.add_argument('--memory-budget-gib', type=float, default=22.4)
+            c.add_argument('--memory-budget-gib', type=float, default=22.0)
             c.add_argument('--exp', choices=['exp07_sca_v1', 'exp01_rgb_precolor', 'exp02_text_lora'], default='exp07_sca_v1')
-            c.add_argument('--uncheckpointed-single-blocks', type=int, help='Default: RGB=8, Text-LoRA=7, SCA=0 (single-GPU profiles)')
+            c.add_argument('--uncheckpointed-single-blocks', type=int, help='Default: RGB=6, Text-LoRA=5, SCA=6 (unified ~21 GiB NVML profiles)')
         if action == 'check':
             c.add_argument('--scope', choices=['runtime', 'data', 'models', 'all'], default='runtime')
         if action == 'prepare':
@@ -79,7 +79,7 @@ def parser():
             c.add_argument('--epochs', type=int)
             c.add_argument('--limit', type=int)
             c.add_argument('--port', type=int, default=29501)
-            c.add_argument('--memory-budget-gib', type=float, default=22.4)
+            c.add_argument('--memory-budget-gib', type=float, default=None, help='Optional override for per-experiment YAML memory_budget_gib (default: 22.0)')
             c.add_argument('--no-lpips', action='store_true')
             c.add_argument('--prune-sidecars', action='store_true')
             c.add_argument('--stop-on-error', action='store_true')
@@ -111,6 +111,7 @@ def docker_command(args):
         'docker', 'run', '--init', '--shm-size=16g',
         '--network', 'bridge' if args.action == 'prepare' and not args.offline else 'none',
         '--user', uid_gid, '-e', 'HOME=/tmp',
+        '-e', 'PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True',
     ]
     if args.detach:
         if args.action not in ('train', 'infer', 'eval', 'smoke-train', 'run-all'):
@@ -169,7 +170,7 @@ def docker_command(args):
             str(
                 args.uncheckpointed_single_blocks
                 if args.uncheckpointed_single_blocks is not None
-                else (8 if args.exp == 'exp01_rgb_precolor' else 7 if args.exp == 'exp02_text_lora' else 0)
+                else (6 if args.exp == 'exp01_rgb_precolor' else 5 if args.exp == 'exp02_text_lora' else 6)
             ),
         ]
         if args.exp != 'exp02_text_lora':
@@ -197,9 +198,10 @@ def docker_command(args):
             '--suite-id', args.suite_id,
             '--processes', str(len(gpu_ids)),
             '--port', str(args.port),
-            '--memory-budget-gib', str(args.memory_budget_gib),
             '--exps', *args.exps,
         ]
+        if args.memory_budget_gib is not None:
+            inner += ['--memory-budget-gib', str(args.memory_budget_gib)]
         if args.epochs is not None:
             inner += ['--epochs', str(args.epochs)]
         if args.limit is not None:

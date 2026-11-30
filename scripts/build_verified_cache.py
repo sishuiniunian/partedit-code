@@ -590,7 +590,7 @@ def main() -> None:
     p.add_argument("--anchor-resolution", type=int, default=512)
     p.add_argument("--anchor-min-rgb-dist", type=float, default=30.0)
     p.add_argument("--seed", type=int, default=42)
-    p.add_argument("--memory-budget-gib", type=float, default=22.4)
+    p.add_argument("--memory-budget-gib", type=float, default=22.0)
     p.add_argument("--num-shards", type=int, default=1)
     p.add_argument("--shard-index", type=int, default=0)
     p.add_argument("--worker", action="store_true")

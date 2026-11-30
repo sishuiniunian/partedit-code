@@ -235,7 +235,7 @@ def main():
             raise ValueError('Pixel baseline checkpoint must not contain added color/shading/swatch/controlnet adapters')
     if args.memory_budget_gib is not None:
         total=torch.cuda.get_device_properties(0).total_memory
-        torch.cuda.set_per_process_memory_fraction(min(0.95, args.memory_budget_gib*1024**3/total))
+        torch.cuda.set_per_process_memory_fraction(min(0.94, args.memory_budget_gib*1024**3/total))
 
     out = Path(args.out)
     preds_dir = out / "preds"

@@ -14,6 +14,7 @@ RUN python -m pip install --no-cache-dir \
     --extra-index-url https://download.pytorch.org/whl/cu124 \
     -r /opt/part-edit/requirements.lock.txt \
     && python -m pip check
+ENV PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
 COPY . .
 RUN python scripts/check_runtime.py --output /opt/part-edit/build-validation.json
 CMD ["python", "scripts/check_runtime.py"]

@@ -179,7 +179,7 @@ def plan(args):
 
     training = config['training']
     batch = args.processes * training['gradient_accumulation_steps']
-    mem_budget = args.memory_budget_gib if getattr(args, 'memory_budget_gib', None) is not None else training.get('memory_budget_gib', 22.4)
+    mem_budget = args.memory_budget_gib if getattr(args, 'memory_budget_gib', None) is not None else training.get('memory_budget_gib', 22.0)
     command = [sys.executable]
 
     if purpose == 'train':
@@ -285,7 +285,7 @@ def plan(args):
         if method == 'text_lora':
             worker_args += ['--checkpoint', str(checkpoint)]
         else:
-            worker_args += ['--lora', str(checkpoint), '--keep_source', '--cpu_offload']
+            worker_args += ['--lora', str(checkpoint), '--keep_source']
             if method == 'sca_v1':
                 worker_args.append('--use_spatial_color_cond')
             elif method == 'sca_v2':
@@ -360,7 +360,7 @@ def plan(args):
         'text_embeddings': 'online_BF16_with_gradients' if method == 'text_lora' else 'frozen',
         'requested_world_size': 8,
         'hardware_schedule': 'one_experiment_all_8_gpus_then_next',
-        'target_process_resident_peak_gib': [22, 23],
+        'target_process_resident_peak_gib': [20.5, 22.5],
     }
     from common.hardware import host_memory
     report['host_memory'] = host_memory()

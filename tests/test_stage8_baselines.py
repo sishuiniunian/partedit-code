@@ -351,5 +351,42 @@ class TestStage8Baselines(unittest.TestCase):
         self.assertLess(diag["de_band"], 5.0)
 
 
+
+    def test_unified_vram_configs_and_launcher_respects_yaml(self):
+        import yaml
+
+        expected_unckpt = {
+            "exp01_rgb_precolor": 6,
+            "exp02_text_lora": 5,
+            "exp03_paint_anything": 6,
+            "exp04_color_token": 6,
+            "exp05_controlnet": 0,
+            "exp06_vae_swatch": 6,
+            "exp07_sca_v1": 6,
+            "exp08_sca_v2": 6,
+        }
+        for exp_name, exp_u in expected_unckpt.items():
+            cfg = yaml.safe_load((ROOT / "configs/experiments" / f"{exp_name}.yaml").read_text(encoding="utf-8"))
+            self.assertEqual(float(cfg["training"]["memory_budget_gib"]), 22.0, exp_name)
+            self.assertEqual(int(cfg["training"]["uncheckpointed_single_blocks"]), exp_u, exp_name)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            res = Path(tmp) / "resources"
+            args = launch.parser().parse_args(
+                ["run-all", "--resources", str(res), "--gpus", "0,1,2,3,4,5,6,7", "--suite-id", "s_vram", "--dry-run"]
+            )
+            cmd = launch.docker_command(args)
+            self.assertIn("PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True", cmd)
+            # Default run-all must NOT inject a hardcoded --memory-budget-gib override
+            self.assertNotIn("--memory-budget-gib", cmd)
+
+            # Explicit override must still be forwarded
+            args_ov = launch.parser().parse_args(
+                ["run-all", "--resources", str(res), "--gpus", "6,7", "--suite-id", "s_ov", "--memory-budget-gib", "21.5", "--dry-run"]
+            )
+            cmd_ov = launch.docker_command(args_ov)
+            self.assertEqual(cmd_ov[cmd_ov.index("--memory-budget-gib") + 1], "21.5")
+
+
 if __name__ == "__main__":
     unittest.main()

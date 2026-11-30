@@ -159,20 +159,21 @@ bash run.sh check --scope all \
 bash run.sh run-all \
   --resources "$PART_EDIT_RESOURCES" \
   --gpus 0,1,2,3,4,5,6,7 \
-  --suite-id smoke_all_7exp \
-  --epochs 1 --limit 4
+  --suite-id smoke_all_8exp \
+  --epochs 1 --limit 16
 ```
 
 ---
 
-### Step 4：一条命令启动 8×4090-24G 全 7 组连续自动实验（训练 → 推理 → 评测 → 下一个）
+### Step 4：一条命令启动 8×4090-24G 全 8 组连续自动实验（训练 → 推理 → 评测 → 下一个）
+
+> **显存统一策略**：容器与启动器已默认启用 `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True`，且全部 8 组 YAML 已统一标定为 `memory_budget_gib: 22.0`（`exp07_sca_v1` / `exp08_sca_v2` / `exp01` / `exp03` / `exp04` / `exp06` 为 `uncheckpointed_single_blocks=6`，`exp02_text_lora` 为 `5`，`exp05_controlnet` 为 `0`）。训练期 `nvidia-smi` 进程驻留显存统一稳定在 **20.5–22.5 GiB**（持续高于 20 GiB 防止低利用率误杀，同时在 24 GiB 物理 4090 上留有 1.5–2.5 GiB 安全余量）；**无需再手动传 `--memory-budget-gib`**。
 
 ```bash
 bash run.sh run-all \
   --resources "$PART_EDIT_RESOURCES" \
   --gpus 0,1,2,3,4,5,6,7 \
-  --suite-id full_7exp_20ep \
-  --memory-budget-gib 22.4 \
+  --suite-id full_8exp_20ep \
   --detach --monitor \
   --container-name part-edit-suite-8x4090
 ```

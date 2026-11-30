@@ -13,8 +13,8 @@ training:
   max_pixels: 1048576
   workers: 2
   requested_world_size: 8
-  memory_budget_gib: 22.8
-  uncheckpointed_single_blocks: 8
+  memory_budget_gib: 22.0
+  uncheckpointed_single_blocks: 6
 inference:
   steps: 30
   guidance: 3.5
