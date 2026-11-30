@@ -388,5 +388,26 @@ class TestStage8Baselines(unittest.TestCase):
             self.assertEqual(cmd_ov[cmd_ov.index("--memory-budget-gib") + 1], "21.5")
 
 
+    def test_resplit_object_level_parse_source_ids_groups_square_and_bulk(self):
+        from scripts.resplit_object_level import parse_source_ids, to_en_prompt
+
+        b1, a1, r1, c1 = parse_source_ids("square__chair_40012__pair_0")
+        b2, a2, r2, c2 = parse_source_ids("bulk__chair_40012__pair_3")
+        self.assertEqual((b1, a1, r1, c1), ("square", "square__chair_40012", "chair_40012", "chair"))
+        self.assertEqual((b2, a2, r2, c2), ("bulk", "bulk__chair_40012", "chair_40012", "chair"))
+        self.assertEqual(r1, r2)
+        self.assertEqual(c1, c2)
+        self.assertNotEqual(a1, a2)
+
+        b3, a3, r3, c3 = parse_source_ids("square__storagefurniture_12345__pair_1")
+        self.assertEqual((b3, r3, c3), ("square", "storagefurniture_12345", "storagefurniture"))
+        self.assertEqual(to_en_prompt("#ab12cd"), "Recolor the part in the masked region to #AB12CD")
+
+        with self.assertRaises(ValueError):
+            parse_source_ids("other__chair_1__pair_0")
+        with self.assertRaises(ValueError):
+            parse_source_ids("square_no_double_underscore")
+
+
 if __name__ == "__main__":
     unittest.main()

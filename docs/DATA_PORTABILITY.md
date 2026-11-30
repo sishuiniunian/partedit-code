@@ -21,10 +21,14 @@ $PART_EDIT_RESOURCES/
 
 清单中的路径全部相对 `datasets/blender/`，不是相对 `manifests/`。
 `target_image` 与 `exact_mask` 是训练监督/评估字段，后续模型输入适配器只能读取允许的输入字段。
-当前英文 split 共 9801 条。仅测试集导出了精确 mask；缺失值保留 `null`，测试集缺 mask 则转换失败。
+当前英文 split 共 9,801 条（2,500 个独立 3D 对象，23 个类别），已通过 `scripts/resplit_object_level.py` 按 **3D 对象级（去除 `square__`/`bulk__` 批次前缀与 `__pair_N` 后缀后的原始对象 ID）+ 类别分层 85/10/5** 严格划分：
+- `train`：8,343 条（2,125 个 3D 对象，square 4,230 + bulk 4,113，23/23 类）；
+- `val`：492 条（124 个 3D 对象，square 248 + bulk 244，23/23 类）；
+- `test`：966 条（251 个 3D 对象，square 490 + bulk 476，23/23 类）；
+- `train` / `val` / `test` 之间原始 3D 对象重叠为 **0 / 0 / 0**，同一 3D 对象的 `square`（1024×1024）与 `bulk`（1200×800）渲染全部归属同一 split。
+- 全部 9,801 条样本均已包含精确部件 `exact_mask`（缺失 0 条；`data-00000.tar .. data-00009.tar` 保持字节不变，新增精确 mask 与新清单增量打包在 `data-00010.tar`）。
 `object_name` 暂为 null，不根据不可靠的文件名编造语义；保留已有 `part_name`、原始 prompt、颜色和 source_id。
-`asset_id` 从 source_id 去除 `__pair_N` 后缀得到，仅用于检查已知来源重叠，不保证等同几何资产身份。
-保留原样本划分，不静默重划分。
+`asset_id` 从 source_id 去除 `__pair_N` 后缀得到；`scripts/convert_manifests.py` 保留传入的样本划分，不静默重划分。
 
 ## 生成全量清单（不复制图片）
 

@@ -1,15 +1,15 @@
-# Part_Edit_Experiments — 7 组控制变量基线全自动 8×4090-24G 实验工程
+# Part_Edit_Experiments — 8 组控制变量基线全自动 8×4090-24G 实验工程
 
 - **面向接手部署的 AI / 开发者**：本文档是一份**端到端零猜测操作手册**。
 - **目标色标注算法说明与方法对比**：详见 [`docs/COLOR_EXTRACTION_METHOD.md`](docs/COLOR_EXTRACTION_METHOD.md) 与 [`common/color_extractor.py`](common/color_extractor.py)（`Ours-Lite` 受光漫反射外观色提取算法、对比 Paint-Anything / ColourCrafter 实测数据，以及原始 Blender Albedo 备份说明）。
 >
-> **共享缓存构建与校验 → 实验 1（8卡训练 → 8卡并行推理 → 全量评测 → 更新汇总表）→ 实验 2 → … → 实验 7（全自动连续运行不停歇，支持断电/中断自动续跑）**。
+> **共享缓存构建与校验 → 实验 1（8卡训练 → 8卡并行推理 → 全量评测 → 更新汇总表）→ 实验 2 → … → 实验 8（全自动连续运行不停歇，支持断电/中断自动续跑）**。
 
 ---
 
-## 0. 7 组受控基线实验总览
+## 0. 8 组受控基线实验总览
 
-所有 7 组实验严格控制在同一底座（`FLUX.1-Fill-dev` + `keep_source`）、同一训练/测试划分（`datasets/blender`）、同一 DiT LoRA (`r=32`, `lr=1e-4`, `seed=42`, `max_pixels=1048576`)、统一 8 卡有效全局 Batch Size (`8`) 与统一训练轮数（默认 `20 epochs`）：
+所有 8 组实验严格控制在同一底座（`FLUX.1-Fill-dev` + `keep_source`）、同一严格 3D 对象级零泄露划分（`datasets/blender`：`8,343` 训练 / `492` 验证 / `966` 测试，2,500 个独立 3D 资产、23 类分层划分、`train`/`val`/`test` 对象重叠 `0`）、同一 DiT LoRA (`r=32`, `lr=1e-4`, `seed=42`, `max_pixels=1048576`)、统一 8 卡有效全局 Batch Size (`8`) 与统一训练轮数（默认 `20 epochs`）：
 
 | 顺序 | 实验 ID (`--exp`) | 方法键 | 核心对比范式 | 新增参数 | 8×4090-24G 训练策略 |
 | :---: | :--- | :--- | :--- | :---: | :--- |
@@ -26,7 +26,7 @@
 
 - **GPU**：8 × NVIDIA RTX 4090 24 GiB（兼容 48 GiB 改装卡），需安装 NVIDIA 驱动与 NVIDIA Container Toolkit。
 - **主机内存（RAM）**：推荐 ≥ 128 GiB（`exp02_text_lora` 在 8 进程 CPU 卸载 T5-XXL 时内存开销最高）。
-- **磁盘空间**：建议在 `$PART_EDIT_RESOURCES` 所在高速盘预留 **≥ 350 GiB**（官方模型 ~42 GB + 原始数据集 ~25 GB + 共享缓存 ~57 GB + 旁路缓存/锚点池 ~65 GB + 7 组权重与推理产出 ~40 GB；如磁盘紧张，可在连跑命令加 `--prune-sidecars` 自动清理已完工实验的临时旁路缓存）。
+- **磁盘空间**：建议在 `$PART_EDIT_RESOURCES` 所在高速盘预留 **≥ 350 GiB**（官方模型 ~42 GB + 原始数据集 ~25 GB + 共享缓存 ~57 GB + 旁路缓存/锚点池 ~65 GB + 8 组权重与推理产出 ~45 GB；如磁盘紧张，可在连跑命令加 `--prune-sidecars` 自动清理已完工实验的临时旁路缓存）。
 - **宿主机软件**：Bash、Python 3.10+、Docker（支持 `--gpus`）。**宿主机无需安装 Conda 或 PyTorch**，全部 ML 依赖封装在 Docker 镜像中。
 
 ---
@@ -65,11 +65,11 @@ $PART_EDIT_RESOURCES/
 ├── datasets/
 │   └── blender/
 │       ├── manifests/
-│       │   ├── train.jsonl          # 标准清单（8,330 条）
-│       │   ├── val.jsonl            # 标准清单（491 条）
-│       │   └── test.jsonl           # 标准清单（980 条）
-│       ├── images/                  # 所有 source_image / target_image / coarse_mask PNG
-│       └── exact_masks/             # 测试集 980 个精确部件 GT mask（仅评测读取）
+│       │   ├── train.jsonl          # 标准清单（8,343 条，2,125 个 3D 对象，0 对象泄露）
+│       │   ├── val.jsonl            # 标准清单（492 条，124 个 3D 对象，0 对象泄露）
+│       │   └── test.jsonl           # 标准清单（966 条，251 个 3D 对象，0 对象泄露）
+│       ├── images/                  # 所有 source_image / target_image / coarse_mask PNG（9,801 × 3）
+│       └── exact_masks/             # 全量 9,801 个精确部件 GT mask（所有 split 均具备，评测与诊断读取）
 ├── models/
 │   ├── black-forest-labs/
 │   │   ├── FLUX.1-Fill-dev/
@@ -136,13 +136,15 @@ huggingface-cli download black-forest-labs/FLUX.1-dev \
 ```
 
 > **提示**：如果本机其它目录已经存在官方权重，无需重复复制，所有 `run.sh` 命令均支持 `--base-models /existing/black-forest-labs --metric-weights /existing/metrics` 以只读方式直接挂载！
+>
+> **从旧版 pair-level 划分升级到新版 3D 对象级零泄露划分**：若目标机 `$PART_EDIT_RESOURCES` 里已解包过旧版数据集或生成过旧版缓存，请先清理旧的 `$PART_EDIT_RESOURCES/datasets/blender` 与 `$PART_EDIT_RESOURCES/cache/blender`（`models/` 无需重下；旧 `.downloads/` 里未变的 `data-00000.tar .. data-00009.tar` 也可直接硬链接/移动到新版本 `.downloads/dataset-<new_rev>/dataset/` 下复用，仅需拉取 ~1.82 GiB 的 `data-00010.tar` 与 `bundle_index.json`），再重新运行 `bash run.sh prepare --resources "$PART_EDIT_RESOURCES" --only dataset`。
 
 ---
 
 ### Step 3：构建 Docker 镜像并执行全量预检
 
 ```bash
-# 1. 构建镜像（构建阶段会自动运行 scripts/check_runtime.py 验证所有 7 组模块与依赖）
+# 1. 构建镜像（构建阶段会自动运行 scripts/check_runtime.py 验证所有 8 组模块与依赖）
 bash run.sh build
 
 # 2. 运行容器内完整预检：验证 CUDA 8卡、数据集 3 个 split、官方底模与 LPIPS 权重全部就位
@@ -178,9 +180,9 @@ bash run.sh run-all \
   --container-name part-edit-suite-8x4090
 ```
 
-这条命令会**在后台常驻 Docker 容器中不停歇地顺序跑完所有 7 组实验**：
-1. 首次自动用 8 卡并行构建并校验共享缓存 `cache/blender/keep_source_verified`（约 3 分钟，7 组共用）；
-2. 对每一组实验依次自动执行：**按需构建旁路缓存 → 8 卡 DDP 20 epoch 训练 → 立即 8 卡并行分片推理（980 张测试图）→ 立即多卡全量评测（8 项主指标 + LPIPS + 诊断指标）→ 实时刷新汇总表**；
+这条命令会**在后台常驻 Docker 容器中不停歇地顺序跑完所有 8 组实验**：
+1. 首次自动用 8 卡并行构建并校验共享缓存 `cache/blender/keep_source_verified`（约 3 分钟，全组共用）；
+2. 对每一组实验依次自动执行：**按需构建旁路缓存 → 8 卡 DDP 20 epoch 训练 → 立即 8 卡并行分片推理（966 张独立 3D 对象测试图）→ 立即多卡全量评测（8 项主指标 + LPIPS + 诊断指标）→ 实时刷新汇总表**；
 3. 自动清理显存并无缝进入下一组实验；默认单组若遇异常会记录错误后**继续跑后续实验**（如需遇错即停可加 `--stop-on-error`）；
 4. 如需仅跑指定子集，传入 `--exps exp07_sca_v1 exp01_rgb_precolor exp04_color_token`；如磁盘紧张，追加 `--prune-sidecars`。
 
@@ -196,11 +198,11 @@ bash run.sh status --container part-edit-suite-8x4090
 docker logs -f --tail 100 part-edit-suite-8x4090
 
 # 实时查看已完成实验的指标对比总表（每跑完一组立刻自动更新）
-cat "$PART_EDIT_RESOURCES/outputs/full_7exp_20ep/suite_summary.md"
-cat "$PART_EDIT_RESOURCES/outputs/full_7exp_20ep/suite_summary.csv"
+cat "$PART_EDIT_RESOURCES/outputs/full_8exp_20ep/suite_summary.md"
+cat "$PART_EDIT_RESOURCES/outputs/full_8exp_20ep/suite_summary.csv"
 
 # 查看详细进度状态与各实验日志
-cat "$PART_EDIT_RESOURCES/outputs/full_7exp_20ep/suite_state.json"
+cat "$PART_EDIT_RESOURCES/outputs/full_8exp_20ep/suite_state.json"
 ```
 
 ### 断电 / 中断自动续跑
@@ -216,7 +218,7 @@ cat "$PART_EDIT_RESOURCES/outputs/full_7exp_20ep/suite_state.json"
 ## 3. 常用单步调试命令
 
 ```bash
-bash run.sh list           # 查看全部 7 组已实现实验
+bash run.sh list           # 查看全部 8 组已实现实验
 bash run.sh smoke          # 无底模 CPU 单元测试 + 模块自检
 bash run.sh plan --resources "$PART_EDIT_RESOURCES" --exp exp05_controlnet --gpus 0,1,2,3,4,5,6,7 --run-id plan_ctrl
 bash run.sh train --resources "$PART_EDIT_RESOURCES" --exp exp04_color_token --gpus 0,1,2,3,4,5,6,7 --run-id exp04_run

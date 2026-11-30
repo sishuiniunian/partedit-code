@@ -7,7 +7,7 @@
   "dataset_bundle_schema_version": 1,
   "dataset": {
     "repo_id": "ZiYu1510/partedit",
-    "revision": "e1251cac8484cd98e4a7ad324f9206f4163df8fa",
+    "revision": "17355762e8db956b2e355c728c0791795813098f",
     "repo_type": "dataset",
     "required_components": [
       "images",
@@ -19,7 +19,7 @@
       "sca_v2_shading_cache"
     ],
     "checksums_manifest": null,
-    "index_sha256": "4dcd7f4f652b4cafba9efb9f5b5a8e6dc80dbd39ec0ebd8088eb4b72c2c248a1"
+    "index_sha256": "b193c6fb40dfd59fb333c263737a1d304535ea9fd6277eee6b4c6fa77480afd4"
   },
   "reference_model": {
     "repo_id": null,
@@ -124,7 +124,7 @@
     ],
     "download_sources": null,
     "repo_id": "ZiYu1510/partedit",
-    "revision": "e1251cac8484cd98e4a7ad324f9206f4163df8fa",
+    "revision": "17355762e8db956b2e355c728c0791795813098f",
     "repo_type": "dataset"
   }
 }
