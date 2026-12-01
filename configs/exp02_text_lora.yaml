@@ -1,0 +1,9 @@
+experiment: exp02_text_lora
+method: text_lora
+training:
+  text_learning_rate: 0.00005
+  text_lora_rank: 16
+  text_sequence_length: 512
+  uncheckpointed_single_blocks: 5
+inference:
+  gpu_resident_t5_blocks: 10

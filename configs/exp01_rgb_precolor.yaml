@@ -1,0 +1,5 @@
+experiment: exp01_rgb_precolor
+method: rgb_precolor
+precolor_mode: rgb_replace
+sidecar_mode: precolor
+sidecar_cache: cache/blender/precolor_rgb_replace_sidecar

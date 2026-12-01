@@ -1,0 +1,11 @@
+experiment: exp03_paint_anything
+method: paint_anything
+sidecar_mode: paint_anything_prompt
+sidecar_cache: cache/blender/paint_anything_prompt_sidecar
+anchor_pool_cache: cache/blender/paint_anything_anchors
+paint_anything:
+  anchor_prob: 0.15
+  anchor_sigma_min: 0.8
+  anchor_pool_size: 4096
+  anchor_resolution: 512
+  anchor_min_rgb_dist: 30.0

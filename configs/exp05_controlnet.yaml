@@ -1,0 +1,8 @@
+experiment: exp05_controlnet
+method: color_controlnet
+sidecar_mode: ctrl
+sidecar_cache: cache/blender/ctrl_color_sidecar
+color_controlnet:
+  num_blocks: 2
+training:
+  uncheckpointed_single_blocks: 0

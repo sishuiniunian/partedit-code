@@ -1,0 +1,4 @@
+experiment: exp06_vae_swatch
+method: vae_swatch
+sidecar_mode: swatch
+sidecar_cache: cache/blender/swatch_sidecar

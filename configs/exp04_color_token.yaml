@@ -1,0 +1,5 @@
+experiment: exp04_color_token
+method: implicit_color_token
+implicit_color_token:
+  num_tokens: 4
+  hidden_dim: 256

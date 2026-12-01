@@ -1,0 +1,4 @@
+experiment: exp08_sca_v2
+method: sca_v2
+sidecar_mode: shading
+sidecar_cache: cache/blender/shading_sidecar
