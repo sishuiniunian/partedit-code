@@ -11,6 +11,13 @@ EPOCHS=${EPOCHS:-}
 export PART_EDIT_RESOURCES="$R"
 export SUITE NGPU LIMIT EPOCHS
 export PYTHONUNBUFFERED=1
+export TOKENIZERS_PARALLELISM=false
+export OMP_NUM_THREADS=${OMP_NUM_THREADS:-4}
+export MKL_NUM_THREADS=${MKL_NUM_THREADS:-4}
+export PYTORCH_CUDA_ALLOC_CONF=${PYTORCH_CUDA_ALLOC_CONF:-expandable_segments:True}
+export NCCL_P2P_DISABLE=${NCCL_P2P_DISABLE:-1}
+export NCCL_IB_DISABLE=${NCCL_IB_DISABLE:-1}
+export TORCH_NCCL_ASYNC_ERROR_HANDLING=${TORCH_NCCL_ASYNC_ERROR_HANDLING:-1}
 
 OUT="$R/outputs/$SUITE"
 mkdir -p "$OUT"
@@ -135,11 +142,11 @@ for exp in "${EXP_LIST[@]}"; do
   set -e
   if [[ "$RC" -ne 0 ]]; then
     ANY_FAILED=1
-    LAST_LOG=$(ls -t "$OUT/$exp/logs/"*.log 2>/dev/null | head -n 1 || true)
+    ERR_LOG=$(ls -t "$OUT/$exp/logs/"*error*.log "$OUT/$exp/logs/"*.log 2>/dev/null | head -n 1 || true)
     {
       echo "exit_code=$RC"
       echo "failed_at=$(date -Iseconds)"
-      [[ -n "$LAST_LOG" ]] && { echo "--- tail $LAST_LOG ---"; tail -n 50 "$LAST_LOG"; }
+      [[ -n "$ERR_LOG" ]] && { echo "--- tail $ERR_LOG ---"; tail -n 80 "$ERR_LOG"; }
     } > "$OUT/$exp/FAILED"
     log_msg "suite" "ERROR [$IDX/$TOTAL] $exp FAILED (exit=$RC); recorded $OUT/$exp/FAILED, continuing next exp" "$exp" "failed"
   else

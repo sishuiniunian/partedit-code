@@ -246,7 +246,8 @@ def main() -> None:
         accelerator.wait_for_everyone()
     except Exception:
         tb = traceback.format_exc()
-        if accelerator.is_main_process: log(stage, f"FAILED:\n{tb}"); record_failure(exp_dir, "train", tb)
+        log(stage, f"FAILED on rank={rank} (local_rank={local_rank}):\n{tb}", log_file=exp_dir / "logs" / f"train_error_rank{rank}.log")
+        record_failure(exp_dir, f"train_rank{rank}", tb)
         raise
 
 
