@@ -7,6 +7,8 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 FRAMEWORK = ROOT / "vendor" / "DiffSynth-Studio"
+if str(FRAMEWORK) not in sys.path:
+    sys.path.insert(0, str(FRAMEWORK))
 
 REQUIRED_MODEL_FILES = (
     "black-forest-labs/FLUX.1-Fill-dev/flux1-fill-dev.safetensors",

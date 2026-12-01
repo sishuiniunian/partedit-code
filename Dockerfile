@@ -10,6 +10,7 @@ ENV PYTHONUNBUFFERED=1 \
     NCCL_P2P_DISABLE=1 \
     NCCL_IB_DISABLE=1 \
     TORCH_NCCL_ASYNC_ERROR_HANDLING=1 \
+    PYTHONPATH=/workspace/partedit:/workspace/partedit/vendor/DiffSynth-Studio \
     PART_EDIT_RESOURCES=/resources
 
 WORKDIR /workspace/partedit
