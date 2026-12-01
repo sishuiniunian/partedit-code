@@ -125,6 +125,7 @@ def main() -> None:
 
     default_ckpt = exp_dir / "lora" / ("final" if method.uses_text_trainer else "final.safetensors")
     ckpt_path = Path(args.ckpt) if args.ckpt else default_ckpt
+    log(stage, f"shard {shard_idx + 1}/{num_shards}: loading GPU-resident pipeline ({len(pending)}/{len(rows)} pending)...")
     pipe = _load_infer_pipe(cfg, method, ckpt_path, model_root)
     if torch.cuda.is_available():
         torch.cuda.reset_peak_memory_stats()

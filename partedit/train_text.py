@@ -71,6 +71,7 @@ def main() -> None:
 
         base_dir = cache_path_for(cfg["base_cache"], paths["root"], limit=limit)
         files = [resolve_under(base_dir, it["file"]) for it in json.loads((base_dir / "cache_manifest.json").read_text())["samples"]]
+        if rank == 0: log(stage, f"Loading FP8 DiT + online BF16 T5/CLIP (world={world})...")
         model = TextTrainingModel(flux_train, model_root, device, int(tcfg["lora_rank"]), int(tcfg.get("text_lora_rank", 16)),
                                   str(tcfg["lora_target_modules"]), int(tcfg.get("uncheckpointed_single_blocks", 5)))
         model.train()

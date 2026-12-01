@@ -163,6 +163,7 @@ def main() -> None:
         anchor_files = sorted(cache_path_for(cfg["anchor_pool_cache"], paths["root"], limit=min(4096, max(32, limit)) if limit else None).glob("*.pth")) if cfg.get("anchor_pool_cache") else None
 
         spec, mdir = "black-forest-labs/FLUX.1-Fill-dev:flux1-fill-dev.safetensors", paths["models"]
+        if accelerator.is_main_process: log(stage, f"Loading FP8 DiT & attaching method={method.name} (world={world})...")
         model = flux_train.FluxTrainingModule(
             model_id_with_origin_paths=spec, tokenizer_1_path=str(mdir / "black-forest-labs/FLUX.1-dev/tokenizer"),
             tokenizer_2_path=str(mdir / "black-forest-labs/FLUX.1-dev/tokenizer_2"), lora_base_model="dit",

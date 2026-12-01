@@ -34,9 +34,17 @@ def _fetch_hf(repo_id: str, revision: str, remote: str, dest: Path, sha: str, re
         log("prepare | download", f"SKIP verified {label or dest.name}")
         return
     from huggingface_hub import hf_hub_download
-    t0 = time.monotonic()
+    import threading
+    t0, stop_hb = time.monotonic(), threading.Event()
     log("prepare | download", f"GET {repo_id}@{revision[:8]}:{remote}")
-    dl = Path(hf_hub_download(repo_id=repo_id, filename=remote, revision=revision, repo_type=repo_type, token=os.environ.get("HF_TOKEN") or None))
+    def _hb():
+        while not stop_hb.wait(30.0):
+            log("prepare | download", f"  downloading {dest.name}... ({fmt_eta(time.monotonic() - t0)} elapsed)")
+    threading.Thread(target=_hb, daemon=True).start()
+    try:
+        dl = Path(hf_hub_download(repo_id=repo_id, filename=remote, revision=revision, repo_type=repo_type, token=os.environ.get("HF_TOKEN") or None))
+    finally:
+        stop_hb.set()
     if sha256_file(dl) != sha:
         raise ValueError(f"SHA256 mismatch for {remote}")
     tmp, size_b, copied, next_gb = dest.with_name(f".{dest.name}.{os.getpid()}.tmp"), dl.stat().st_size, 0, 1024 ** 3
@@ -326,7 +334,7 @@ def run_build_cache(mode: str, root: Path, *, num_shards: int, limit: Optional[i
                 done = sum(int(json.loads((out_dir / f".prog_{i}.json").read_text()).get("done", 0)) for i in range(n_workers) if (out_dir / f".prog_{i}.json").is_file())
                 rate = done / max(0.1, now - t0); pct = 100.0 * done / max(1, expected_n)
                 eta = fmt_eta((expected_n - done) / rate if rate > 0 else None)
-                log(f"prepare | cache:{mode}", f"{done}/{expected_n} ({pct:.1f}%) | {rate:.1f} items/s | ETA {eta}")
+                log(f"prepare | cache:{mode}", f"{done}/{expected_n} ({pct:.1f}%) | {rate:.1f} items/s | ETA {eta}" + (" (loading models...)" if done == 0 else ""))
                 update_status(suite_dir, stage=f"cache:{mode}", progress_pct=round(pct, 1), eta=eta)
                 last_print = now
     finally:
