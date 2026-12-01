@@ -105,7 +105,8 @@ def export_lora_safetensors(model, out_path: Path, convert_lora_fn) -> None:
 
 
 def _load_sample(base_files: list[Path], base_dir: Path, sidecar_dir: Optional[Path], method, idx: int,
-                 *, anchor_files: Optional[list[Path]], is_anchor: bool, anchor_rng: Optional[random.Random], device):
+                 *, anchor_files: Optional[list[Path]], is_anchor: bool, anchor_rng: Optional[random.Random],
+                 device, gc_offload: bool = False):
     if is_anchor and anchor_files:
         sh, po, ne = torch.load(anchor_files[anchor_rng.randrange(len(anchor_files))], map_location="cpu", weights_only=False)
         sh, po = dict(sh), dict(po); sh["_is_paint_anything_anchor"] = True
@@ -117,7 +118,7 @@ def _load_sample(base_files: list[Path], base_dir: Path, sidecar_dir: Optional[P
             rel = os.path.relpath(p, base_dir)
             method.apply_sidecar(sh, po, torch.load(sidecar_dir / rel, map_location="cpu", weights_only=False), rel)
         if method.name == "paint_anything": sh["_is_paint_anything_anchor"] = False
-    sh.update(use_gradient_checkpointing=True, use_gradient_checkpointing_offload=False, rand_device=device)
+    sh.update(use_gradient_checkpointing=True, use_gradient_checkpointing_offload=gc_offload, rand_device=device)
     return sh, po, ne
 
 
@@ -166,11 +167,13 @@ def main() -> None:
 
         spec, mdir = "black-forest-labs/FLUX.1-Fill-dev:flux1-fill-dev.safetensors", paths["models"]
         if accelerator.is_main_process: log(stage, f"Loading FP8 DiT & attaching method={method.name} (world={world})...")
+        gc_offload = bool(tcfg.get("gradient_checkpointing_offload", False))
         model = flux_train.FluxTrainingModule(
             model_id_with_origin_paths=spec, tokenizer_1_path=str(mdir / "black-forest-labs/FLUX.1-dev/tokenizer"),
             tokenizer_2_path=str(mdir / "black-forest-labs/FLUX.1-dev/tokenizer_2"), lora_base_model="dit",
             lora_target_modules=str(tcfg["lora_target_modules"]), lora_rank=int(tcfg["lora_rank"]),
-            use_gradient_checkpointing=True, fp8_models=spec, task="sft:train", device=accelerator.device,
+            use_gradient_checkpointing=True, use_gradient_checkpointing_offload=gc_offload,
+            fp8_models=spec, task="sft:train", device=accelerator.device,
         )
         install_checkpoint_policy(model.pipe.dit, int(tcfg.get("uncheckpointed_single_blocks", 0)))
         method.attach(model.pipe, cfg, train=True); method.attach_loss(model, cfg)
@@ -207,7 +210,8 @@ def main() -> None:
                 is_anc = (pa_prob > 0.0) and (random.Random(seed * 1000003 + ep * 99991 + s * 9176 + 17).random() < pa_prob)
                 anc_rng = random.Random(seed * 7919 + global_step * 104729 + rank * 3571) if is_anc else None
                 inputs = _load_sample(base_files, base_dir, sidecar_dir, method, order[s * world + rank],
-                                      anchor_files=anchor_files, is_anchor=is_anc, anchor_rng=anc_rng, device=accelerator.device)
+                                      anchor_files=anchor_files, is_anchor=is_anc, anchor_rng=anc_rng,
+                                      device=accelerator.device, gc_offload=gc_offload)
                 optimizer.zero_grad(set_to_none=True)
                 with accelerator.accumulate(model):
                     loss = model({}, inputs=inputs)

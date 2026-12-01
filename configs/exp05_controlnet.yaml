@@ -6,3 +6,4 @@ color_controlnet:
   num_blocks: 2
 training:
   uncheckpointed_single_blocks: 0
+  gradient_checkpointing_offload: true
