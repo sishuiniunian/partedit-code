@@ -1,0 +1,237 @@
+"""Evaluation (8 protocol metrics + diagnostics) and suite summary table generator."""
+from __future__ import annotations
+
+import argparse
+import csv
+import json
+import math
+import multiprocessing as mp
+import os
+from pathlib import Path
+import re
+import time
+
+import numpy as np
+from PIL import Image
+from skimage.metrics import structural_similarity
+
+from partedit import resource_paths
+from partedit.config import load_base_config, load_exp_config, load_records, resolve_under
+from partedit.log import atomic_write_json, log, set_log_file, update_status
+import partedit.metrics_core as core
+
+HEX_RE = re.compile(r"#[0-9a-fA-F]{6}")
+PROTOCOL = ["deltaE00_target", "iou", "precision", "recall", "COR", "LPIPS_non_target", "SSIM_L_target", "PSNR_target_dB"]
+EXTRA = [
+    "deltaE00_target_hex", "deltaE00_reference", "initial_deltaE00_target", "color_error_reduction",
+    "initial_deltaE00_target_hex", "color_error_reduction_hex", "changed_ratio", "iou_thr3", "iou_thr10",
+    "psnr_full", "ssim_full", "LPIPS_target_inside",
+]
+MAIN = PROTOCOL + EXTRA
+_CTX = {}
+
+
+def _read_rgb(p: Path) -> np.ndarray:
+    with Image.open(p) as im:
+        return np.asarray(im.convert("RGB"), dtype=np.uint8)
+
+
+def _read_mask(p: Path) -> np.ndarray:
+    with Image.open(p) as im:
+        return np.asarray(im.convert("L")) > 127
+
+
+def _psnr_in_mask(pred: np.ndarray, expected: np.ndarray, mask: np.ndarray):
+    diff = pred[mask].astype(np.float64) - expected[mask].astype(np.float64)
+    mse = float(np.mean(diff ** 2))
+    return (float("inf") if mse == 0 else 10.0 * math.log10(255.0 ** 2 / mse)), mse
+
+
+def scalar_metrics(pred, orig, expected, gt, target_rgb, lp_net=None, threshold: float = 5.0):
+    assert gt.any(), "Empty GT mask"
+    pred_lab, orig_lab, exp_lab = core.lab(pred), core.lab(orig), core.lab(expected)
+    r = dict.fromkeys(MAIN)
+    pred_rep, _, _ = core.cluster_part_color(pred, gt)
+    exp_rep, _, _ = core.cluster_part_color(expected, gt)
+    orig_rep, _, _ = core.cluster_part_color(orig, gt)
+    p_l = core.lab(np.asarray(pred_rep, dtype=np.uint8).reshape(1, 1, 3))
+    e_l = core.lab(np.asarray(exp_rep, dtype=np.uint8).reshape(1, 1, 3))
+    o_l = core.lab(np.asarray(orig_rep, dtype=np.uint8).reshape(1, 1, 3))
+    r["deltaE00_target"] = float(core.delta(p_l, e_l)[0, 0])
+    r["initial_deltaE00_target"] = float(core.delta(o_l, e_l)[0, 0])
+    r["color_error_reduction"] = r["initial_deltaE00_target"] - r["deltaE00_target"]
+    if target_rgb is not None:
+        t_l = core.lab(np.asarray(target_rgb, dtype=np.uint8).reshape(1, 1, 3))
+        r["deltaE00_target_hex"] = float(core.delta(p_l, t_l)[0, 0])
+        r["initial_deltaE00_target_hex"] = float(core.delta(o_l, t_l)[0, 0])
+        r["color_error_reduction_hex"] = r["initial_deltaE00_target_hex"] - r["deltaE00_target_hex"]
+    r["deltaE00_reference"] = core.region_mean(core.delta(pred_lab, exp_lab), gt)
+    change = core.delta(pred_lab, orig_lab)
+    sc = core.scope_scores(change > threshold, gt)
+    r["iou"], r["precision"], r["recall"], r["COR"] = sc["iou"], sc["precision"], sc["recall"], sc["COR"]
+    r["iou_thr3"] = core.scope_scores(change > 3.0, gt)["iou"]
+    r["iou_thr10"] = core.scope_scores(change > 10.0, gt)["iou"]
+    r["changed_ratio"] = float(np.mean(change[gt] > threshold))
+    r["SSIM_L_target"], _ = core.local_ssim(pred_lab, exp_lab, gt)
+    r["PSNR_target_dB"], r["PSNR_target_MSE"] = _psnr_in_mask(pred, expected, gt)
+    mse_f = float(np.mean((pred.astype(np.float64) - expected.astype(np.float64)) ** 2))
+    r["psnr_full"] = float("inf") if mse_f == 0 else 10.0 * math.log10(255.0 ** 2 / mse_f)
+    r["ssim_full"] = float(structural_similarity(pred, expected, channel_axis=2, data_range=255))
+    if lp_net is not None:
+        neutral = pred.copy()
+        neutral[gt] = orig[gt]
+        r["LPIPS_non_target"] = core.region_mean(lp_net.spatial(orig, neutral), ~gt)
+        r["LPIPS_target_inside"] = core.region_mean(lp_net.spatial(orig, pred), gt)
+    return r
+
+
+def summarize(rows, seed: int = 42, n_boot: int = 2000):
+    rng = np.random.default_rng(seed)
+    s = {"cases": len(rows)}
+    for m in MAIN:
+        vals = np.asarray([r[m] for r in rows if r.get(m) is not None and np.isfinite(r[m])], dtype=np.float64)
+        if len(vals) == 0:
+            s[m] = None
+            continue
+        s[m] = float(vals.mean())
+        boot = vals[rng.integers(0, len(vals), (n_boot, len(vals)))].mean(axis=1)
+        lo, hi = np.percentile(boot, [2.5, 97.5])
+        s[m + "_CI95_low"], s[m + "_CI95_high"], s[m + "_n"] = float(lo), float(hi), int(len(vals))
+    return s
+
+
+def _init_worker(gpu_q, use_lpips, ds_root, pred_dir):
+    dev = "cpu"
+    if gpu_q is not None:
+        dev = f"cuda:{gpu_q.get()}"
+    lp = None
+    if use_lpips:
+        import torch
+        from partedit.lpips_local import LPIPSAlex
+        torch.set_num_threads(2)
+        lp = LPIPSAlex(device=dev if torch.cuda.is_available() else "cpu")
+    _CTX.update(lp=lp, ds_root=Path(ds_root), pred_dir=Path(pred_dir))
+
+
+def _eval_one(row):
+    sid = row["sample_id"]
+    ds_root, pred_dir = _CTX["ds_root"], _CTX["pred_dir"]
+    pred_path = pred_dir / f"{sid}.png"
+    if not pred_path.is_file():
+        raise FileNotFoundError(f"Missing prediction: {pred_path}")
+    orig = _read_rgb(resolve_under(ds_root, row["flux_fill_image"]))
+    exp = _read_rgb(resolve_under(ds_root, row["image"]))
+    pred = _read_rgb(pred_path)
+    gt = _read_mask(resolve_under(ds_root, row["exact_mask"]))
+    if pred.shape != exp.shape or orig.shape != exp.shape or gt.shape != exp.shape[:2]:
+        raise ValueError(f"Dimension mismatch for {sid}")
+    m = scalar_metrics(pred, orig, exp, gt, row.get("target_rgb"), _CTX["lp"])
+    m["sample_id"] = sid
+    return m
+
+
+def write_suite_summary(suite_dir: Path) -> None:
+    base = load_base_config()
+    rows = []
+    for exp in base["suite_order"]:
+        edir = suite_dir / exp
+        sp = edir / "metrics" / "summary.json"
+        if sp.is_file():
+            data = json.loads(sp.read_text(encoding="utf-8"))
+            status = "done"
+        elif (edir / "FAILED").is_file():
+            data, status = {}, "failed"
+        else:
+            data, status = {}, "pending"
+        rec = {"experiment": exp, "status": status, "cases": data.get("cases", "")}
+        for k in PROTOCOL:
+            rec[k] = f"{data[k]:.4f}" if isinstance(data.get(k), (int, float)) else ""
+        rows.append(rec)
+
+    csv_path = suite_dir / "summary.csv"
+    with csv_path.open("w", newline="", encoding="utf-8") as f:
+        w = csv.DictWriter(f, fieldnames=["experiment", "status", "cases"] + PROTOCOL)
+        w.writeheader()
+        w.writerows(rows)
+
+    cols = ["experiment", "status", "cases"] + PROTOCOL
+    md = ["| " + " | ".join(cols) + " |", "| " + " | ".join(["---"] * len(cols)) + " |"]
+    for r in rows:
+        md.append("| " + " | ".join(str(r[c]) for c in cols) + " |")
+    (suite_dir / "summary.md").write_text("\n".join(md) + "\n", encoding="utf-8")
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--exp", default=None)
+    ap.add_argument("--summarize-suite", action="store_true")
+    ap.add_argument("--resources", default=os.environ.get("PART_EDIT_RESOURCES", "/resources"))
+    ap.add_argument("--suite", default=os.environ.get("SUITE", "main_5ep"))
+    ap.add_argument("--limit", type=int, default=int(os.environ["LIMIT"]) if os.environ.get("LIMIT") else None)
+    ap.add_argument("--workers", type=int, default=int(os.environ.get("EVAL_WORKERS", "8")))
+    ap.add_argument("--no-lpips", action="store_true")
+    args = ap.parse_args()
+
+    paths = resource_paths(args.resources)
+    os.environ["PART_EDIT_RESOURCES"] = str(paths["root"])
+    suite_dir = paths["outputs"] / args.suite
+
+    if args.summarize_suite:
+        write_suite_summary(suite_dir)
+        print((suite_dir / "summary.md").read_text(encoding="utf-8"), flush=True)
+        return
+
+    if not args.exp:
+        raise ValueError("Pass --exp <name> or --summarize-suite")
+    cfg = load_exp_config(args.exp)
+    limit = args.limit if args.limit is not None else cfg.get("limit")
+    ds_root = paths["datasets"] / cfg["dataset"]
+    exp_dir = suite_dir / cfg["experiment"]
+    pred_dir, out_dir = exp_dir / "preds", exp_dir / "metrics"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    set_log_file(exp_dir / "logs" / "eval.log")
+    stage = f"{cfg['experiment']} | eval"
+
+    rows = load_records(ds_root / "manifests/test.jsonl", ds_root, "eval", limit=limit)
+    log(stage, f"START scoring {len(rows)} predictions from {pred_dir}")
+    t0 = time.monotonic()
+
+    import torch
+    ngpu = torch.cuda.device_count() if torch.cuda.is_available() else 0
+    n_workers = min(max(1, args.workers), len(rows))
+    results = []
+    if n_workers == 1:
+        _init_worker(None, not args.no_lpips, ds_root, pred_dir)
+        for i, row in enumerate(rows, 1):
+            results.append(_eval_one(row))
+            if i % 100 == 0 or i == len(rows):
+                log(stage, f"{i}/{len(rows)} scored ({time.monotonic() - t0:.1f}s)")
+    else:
+        for k in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
+            os.environ.setdefault(k, "1")
+        ctx = mp.get_context("spawn")
+        gpu_q = ctx.Queue() if ngpu > 0 else None
+        if gpu_q is not None:
+            for w in range(n_workers):
+                gpu_q.put(w % ngpu)
+        with ctx.Pool(n_workers, initializer=_init_worker, initargs=(gpu_q, not args.no_lpips, str(ds_root), str(pred_dir))) as pool:
+            for i, m in enumerate(pool.imap(_eval_one, rows, chunksize=4), 1):
+                results.append(m)
+                if i % 100 == 0 or i == len(rows):
+                    pct = 100.0 * i / len(rows)
+                    log(stage, f"{i}/{len(rows)} ({pct:.1f}%) scored in {time.monotonic() - t0:.1f}s")
+                    update_status(suite_dir, experiment=cfg["experiment"], stage="eval", progress_pct=round(pct, 1))
+
+    with (out_dir / "per_case.csv").open("w", newline="", encoding="utf-8-sig") as f:
+        w = csv.DictWriter(f, fieldnames=["sample_id"] + MAIN + ["PSNR_target_MSE"], extrasaction="ignore")
+        w.writeheader()
+        w.writerows(results)
+    summary = summarize(results)
+    atomic_write_json(out_dir / "summary.json", summary)
+    write_suite_summary(suite_dir)
+    main_str = " | ".join(f"{k}={summary[k]:.4f}" for k in PROTOCOL if summary.get(k) is not None)
+    log(stage, f"DONE ({summary['cases']} cases in {time.monotonic() - t0:.1f}s) | {main_str}")
+
+
+if __name__ == "__main__":
+    main()
