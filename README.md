@@ -15,7 +15,12 @@ docker build -t partedit:v2 .
 export HF_TOKEN=hf_xxx
 mkdir -p /data/partedit
 
-# 4. 先跑一轮快速冒烟（64 条样本 × 1 epoch，验证 8 卡通信、24G 显存无 OOM 及全链路产出）
+# （可选推荐）提前一次性下载资源并构建持久化全部 7 个缓存（后续任何调试/冒烟/正式运行都直接秒级复用，不再重算）
+docker run --rm --gpus all --shm-size 32g --ipc host \
+  -e HF_TOKEN -v /data/partedit:/resources partedit:v2 \
+  bash -c "python -m partedit.prepare --all && python -m partedit.prepare --cache all --num-shards 8"
+
+# 4. 先跑一轮快速冒烟（64 条样本 × 1 epoch，自动复用已有缓存，验证 8 卡通信、24G 显存无 OOM 及全链路产出）
 docker run --rm --gpus all --shm-size 32g --ipc host \
   -e HF_TOKEN -e LIMIT=64 -e EPOCHS=1 -e SUITE=smoke \
   -v /data/partedit:/resources partedit:v2

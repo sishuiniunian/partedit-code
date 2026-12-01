@@ -212,10 +212,11 @@ def _cache_complete(out_dir: Path, expected_n: int, m_sha: str, mode: str) -> bo
     except Exception:
         return False
     alias = {"pa_prompt": "paint_anything_prompt", "pa_anchors": "paint_anything_anchors"}.get(mode, mode)
+    base_sha = str(meta.get("source_manifest_sha256") or "").split(":limit=")[0]
     samples = meta.get("samples") or []
     return (meta.get("mode") in (mode, alias) and meta.get("status") == "completed"
-            and (not m_sha or meta.get("source_manifest_sha256") == m_sha)
-            and len(samples) == expected_n and all((out_dir / it["file"]).is_file() for it in samples))
+            and (not m_sha or base_sha == m_sha)
+            and len(samples) >= expected_n and all((out_dir / it["file"]).is_file() for it in samples[:expected_n]))
 
 
 def _run_cache_worker(args) -> None:
@@ -234,7 +235,9 @@ def _run_cache_worker(args) -> None:
     step_log = 10 if (args.limit and args.limit <= 128) else 50
 
     if mode == "pa_anchors":
-        indices, pipe, res = list(range(args.shard_index, int(args.anchor_pool_size), args.num_shards)), _load_pipe(model_root, True, True), int(args.anchor_resolution)
+        indices, res = list(range(args.shard_index, int(args.anchor_pool_size), args.num_shards)), int(args.anchor_resolution)
+        need_gpu = any(not (out_dir / f"{i:05d}.pth").is_file() for i in indices)
+        pipe = _load_pipe(model_root, True, True) if need_gpu else None
         pmask, iids, guid = _pack_mask(Image.new("L", (res, res), 255), res, res).to(torch.bfloat16), _image_ids(res, res), torch.tensor([1.0], dtype=torch.bfloat16)
         for pos, idx in enumerate(indices, 1):
             rel, dest = f"{idx:05d}.pth", out_dir / f"{idx:05d}.pth"
@@ -257,7 +260,8 @@ def _run_cache_worker(args) -> None:
 
     rows = load_records(ds_root / "manifests/train.jsonl", ds_root, "train", args.limit)
     indices = list(range(args.shard_index, len(rows), args.num_shards))
-    pipe = None if mode == "shading" else _load_pipe(model_root, mode in ("base", "pa_prompt"), mode in ("base", "precolor", "swatch", "ctrl"))
+    need_gpu = mode != "shading" and any(not (out_dir / f"{i:05d}.pth").is_file() for i in indices)
+    pipe = _load_pipe(model_root, mode in ("base", "pa_prompt"), mode in ("base", "precolor", "swatch", "ctrl")) if need_gpu else None
     max_px = int(cfg["training"]["max_pixels"])
     for pos, idx in enumerate(indices, 1):
         row = rows[idx]; sid, rel, dest = row["sample_id"], f"{idx:05d}.pth", out_dir / f"{idx:05d}.pth"
@@ -304,18 +308,21 @@ def run_build_cache(mode: str, root: Path, *, num_shards: int, limit: Optional[i
     cfg, paths = load_base_config(), resource_paths(root)
     ds_root, seed = paths["datasets"] / cfg["dataset"], int(cfg["training"]["seed"])
     pa_sz = min(4096, max(32, limit)) if (mode == "pa_anchors" and limit) else 4096
-    out_dir = cache_path_for(CACHE_SUBDIRS[mode], paths["root"], limit=limit if mode != "pa_anchors" else (pa_sz if limit else None))
+    out_dir = cache_path_for(CACHE_SUBDIRS[mode], paths["root"])
     out_dir.mkdir(parents=True, exist_ok=True)
+    for tmpf in out_dir.glob(".*.tmp"):
+        tmpf.unlink(missing_ok=True)
     if mode == "pa_anchors":
-        expected_n, m_sha = pa_sz, f"anchors:{seed}:{pa_sz}:512:30.0"
+        expected_n, m_sha = pa_sz, f"anchors:{seed}:512:30.0"
     else:
         mp = ds_root / "manifests/train.jsonl"
-        expected_n, m_sha = len(load_records(mp, ds_root, "train", limit)), sha256_file(mp) + (f":limit={limit}" if limit else "")
+        expected_n, m_sha = len(load_records(mp, ds_root, "train", limit)), sha256_file(mp)
     if _cache_complete(out_dir, expected_n, m_sha, mode):
-        log(f"prepare | cache:{mode}", f"SKIP verified cache at {out_dir} ({expected_n} samples)")
+        log(f"prepare | cache:{mode}", f"SKIP verified cache at {out_dir} (>= {expected_n} samples already saved)")
         return out_dir
+    n_existing = sum(1 for i in range(expected_n) if (out_dir / f"{i:05d}.pth").is_file())
     n_workers = min(max(1, num_shards), max(1, expected_n))
-    log(f"prepare | cache:{mode}", f"START building {expected_n} items across {n_workers} shards -> {out_dir}")
+    log(f"prepare | cache:{mode}", f"START building {expected_n} items ({n_existing} already on disk, {expected_n - n_existing} to compute) across {n_workers} shards -> {out_dir}")
     t0, last_print, procs = time.monotonic(), 0.0, []
     for i in range(n_workers):
         env = os.environ.copy()
@@ -365,7 +372,7 @@ def run_build_cache(mode: str, root: Path, *, num_shards: int, limit: Optional[i
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--all", action="store_true"); ap.add_argument("--check", action="store_true"); ap.add_argument("--allow-subset", action="store_true")
-    ap.add_argument("--cache", choices=sorted(CACHE_SUBDIRS)); ap.add_argument("--worker", action="store_true")
+    ap.add_argument("--cache", choices=["all"] + sorted(CACHE_SUBDIRS)); ap.add_argument("--worker", action="store_true")
     ap.add_argument("--resources", default=os.environ.get("PART_EDIT_RESOURCES", "/resources"))
     ap.add_argument("--num-shards", type=int, default=int(os.environ.get("NGPU", "8")))
     ap.add_argument("--limit", type=int, default=int(os.environ["LIMIT"]) if os.environ.get("LIMIT") else None)
@@ -379,7 +386,10 @@ def main() -> None:
     root, sdir = Path(args.resources).resolve(), Path(args.suite_dir) if args.suite_dir else None
     if args.all: run_prepare_all(root, sdir)
     if args.check: run_check(root, allow_subset=args.allow_subset)
-    if args.cache: run_build_cache(args.cache, root, num_shards=args.num_shards, limit=args.limit, suite_dir=sdir, memory_budget_gib=args.memory_budget_gib)
+    if args.cache:
+        modes = list(CACHE_SUBDIRS) if args.cache == "all" else [args.cache]
+        for m in modes:
+            run_build_cache(m, root, num_shards=args.num_shards, limit=args.limit, suite_dir=sdir, memory_budget_gib=args.memory_budget_gib)
 
 
 if __name__ == "__main__":

@@ -157,10 +157,12 @@ def main() -> None:
             tot = torch.cuda.get_device_properties(accelerator.device).total_memory
             torch.cuda.set_per_process_memory_fraction(min(0.94, float(tcfg["memory_budget_gib"]) * 1024**3 / tot), device=accelerator.device)
 
-        base_dir = cache_path_for(cfg["base_cache"], paths["root"], limit=limit)
+        base_dir = cache_path_for(cfg["base_cache"], paths["root"])
         base_files = [resolve_under(base_dir, it["file"]) for it in json.loads((base_dir / "cache_manifest.json").read_text())["samples"]]
-        sidecar_dir = cache_path_for(cfg["sidecar_cache"], paths["root"], limit=limit) if cfg.get("sidecar_cache") else None
-        anchor_files = sorted(cache_path_for(cfg["anchor_pool_cache"], paths["root"], limit=min(4096, max(32, limit)) if limit else None).glob("*.pth")) if cfg.get("anchor_pool_cache") else None
+        if limit: base_files = base_files[:limit]
+        sidecar_dir = cache_path_for(cfg["sidecar_cache"], paths["root"]) if cfg.get("sidecar_cache") else None
+        anchor_files = sorted(cache_path_for(cfg["anchor_pool_cache"], paths["root"]).glob("*.pth")) if cfg.get("anchor_pool_cache") else None
+        if anchor_files and limit: anchor_files = anchor_files[: min(4096, max(32, limit))]
 
         spec, mdir = "black-forest-labs/FLUX.1-Fill-dev:flux1-fill-dev.safetensors", paths["models"]
         if accelerator.is_main_process: log(stage, f"Loading FP8 DiT & attaching method={method.name} (world={world})...")

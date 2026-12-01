@@ -74,6 +74,29 @@ class ResumeStateTest(unittest.TestCase):
         self.assertEqual(len(o1), 12)
         self.assertEqual(set(o1), set(range(10)))
 
+    def test_persistent_cache_superset_reuse(self):
+        import json
+        from partedit.prepare import _cache_complete
+        with tempfile.TemporaryDirectory() as td:
+            cdir = Path(td)
+            samples = []
+            for i in range(10):
+                fn = f"{i:05d}.pth"
+                (cdir / fn).write_bytes(b"ok")
+                samples.append({"index": i, "file": fn})
+            (cdir / "cache_manifest.json").write_text(json.dumps({
+                "status": "completed", "mode": "base",
+                "source_manifest_sha256": "abc123", "samples": samples,
+            }))
+            # Full cache satisfies both full (10) and smaller debug LIMIT (4) without rebuilding
+            self.assertTrue(_cache_complete(cdir, 10, "abc123", "base"))
+            self.assertTrue(_cache_complete(cdir, 4, "abc123", "base"))
+            # Requesting more than cached triggers incremental build
+            self.assertFalse(_cache_complete(cdir, 12, "abc123", "base"))
+            # Deleting one file within requested prefix invalidates completeness
+            (cdir / "00002.pth").unlink()
+            self.assertFalse(_cache_complete(cdir, 4, "abc123", "base"))
+
 
 if __name__ == "__main__":
     unittest.main()
