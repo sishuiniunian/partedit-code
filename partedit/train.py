@@ -180,7 +180,7 @@ def main() -> None:
         model._ddp_params_and_buffers_to_ignore = [n for n, p in model.named_parameters() if not p.requires_grad] + [n for n, _ in model.named_buffers()]
 
         trainable_params = [p for p in model.parameters() if p.requires_grad]
-        optimizer = torch.optim.AdamW(trainable_params, lr=float(tcfg["learning_rate"]), weight_decay=float(tcfg["weight_decay"]))
+        optimizer = torch.optim.AdamW(trainable_params, lr=float(tcfg["learning_rate"]), weight_decay=float(tcfg["weight_decay"]), foreach=False)
         model, optimizer = accelerator.prepare(model, optimizer)
         unwrapped = accelerator.unwrap_model(model)
 

@@ -82,7 +82,7 @@ def main() -> None:
                 k = "dit" if n.startswith("flux.pipe.dit.") else ("t5" if n.startswith("text.t5.") else "clip")
                 grp[k].append(p)
         groups = [{"params": v, "lr": float(tcfg["learning_rate"] if k == "dit" else tcfg.get("text_learning_rate", 5e-5)), "name": k} for k, v in grp.items()]
-        optimizer = torch.optim.AdamW(groups, weight_decay=float(tcfg["weight_decay"]))
+        optimizer = torch.optim.AdamW(groups, weight_decay=float(tcfg["weight_decay"]), foreach=False)
         wrapped = model
         if world > 1:
             model._ddp_params_and_buffers_to_ignore = [n for n, p in model.named_parameters() if not p.requires_grad] + [n for n, _ in model.named_buffers()]
