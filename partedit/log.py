@@ -1,4 +1,4 @@
-"""Unified structured logging, NVML VRAM reporting, ETA formatting, and status.json updates."""
+"""Unified structured logging, NVML VRAM & GPU-Util reporting, ETA formatting, and status.json updates."""
 from __future__ import annotations
 
 import argparse, json, os, subprocess, time
@@ -32,7 +32,8 @@ def _physical_gpu_index(local_idx: int) -> int:
     return int(vis[local_idx]) if 0 <= local_idx < len(vis) and vis[local_idx].isdigit() else local_idx
 
 
-def query_nvml_mem_gib(local_idx: int = 0) -> tuple[Optional[float], Optional[float], Optional[float]]:
+def query_nvml_stats(local_idx: int = 0) -> tuple[Optional[float], Optional[float], Optional[float], Optional[int]]:
+    """Return (proc_mem_gib, dev_mem_gib, dev_total_gib, gpu_util_pct) in a single NVML query."""
     global _NVML_INIT, _PYNVML
     phys, pid = _physical_gpu_index(local_idx), os.getpid()
     if _NVML_INIT is None:
@@ -45,37 +46,39 @@ def query_nvml_mem_gib(local_idx: int = 0) -> tuple[Optional[float], Optional[fl
         try:
             h = _PYNVML.nvmlDeviceGetHandleByIndex(phys)
             mem = _PYNVML.nvmlDeviceGetMemoryInfo(h)
+            util = int(_PYNVML.nvmlDeviceGetUtilizationRates(h).gpu)
             proc = next((p.usedGpuMemory / 1024**3 for p in _PYNVML.nvmlDeviceGetComputeRunningProcesses(h)
                          if p.pid == pid and getattr(p, "usedGpuMemory", None) is not None), None)
-            return proc, mem.used / 1024**3, mem.total / 1024**3
+            return proc, mem.used / 1024**3, mem.total / 1024**3, util
         except Exception:
             pass
     try:
-        out = subprocess.check_output(["nvidia-smi", "-i", str(phys), "--query-gpu=memory.used,memory.total", "--format=csv,noheader,nounits"],
-                                      text=True, timeout=3, stderr=subprocess.DEVNULL).strip()
-        used_m, tot_m = [float(x.strip()) for x in out.split(",")[:2]]
-        pout = subprocess.check_output(["nvidia-smi", "-i", str(phys), "--query-compute-apps=pid,used_memory", "--format=csv,noheader,nounits"],
-                                       text=True, timeout=3, stderr=subprocess.DEVNULL).strip()
-        proc = None
-        for ln in pout.splitlines():
-            cols = [c.strip() for c in ln.split(",")]
-            if len(cols) >= 2 and cols[0].isdigit() and int(cols[0]) == pid:
-                proc = float(cols[1]) / 1024.0; break
-        return proc, used_m / 1024.0, tot_m / 1024.0
+        out = subprocess.check_output(
+            ["nvidia-smi", "-i", str(phys), "--query-gpu=memory.used,memory.total,utilization.gpu", "--format=csv,noheader,nounits"],
+            text=True, timeout=2, stderr=subprocess.DEVNULL,
+        ).strip()
+        used_m, tot_m, util_s = [x.strip() for x in out.split(",")[:3]]
+        return None, float(used_m) / 1024.0, float(tot_m) / 1024.0, int(float(util_s))
     except Exception:
-        return None, None, None
+        return None, None, None, None
 
 
-def gpu_mem_str(local_idx: int = 0) -> str:
+def query_nvml_mem_gib(local_idx: int = 0) -> tuple[Optional[float], Optional[float], Optional[float]]:
+    p, d, t, _ = query_nvml_stats(local_idx)
+    return p, d, t
+
+
+def gpu_mem_str(local_idx: int = 0, stats: Optional[tuple] = None) -> str:
     try:
         import torch
         if not torch.cuda.is_available():
             return "cpu"
         res, alloc = torch.cuda.memory_reserved(local_idx) / 1024**3, torch.cuda.memory_allocated(local_idx) / 1024**3
-        proc_nvml, dev_nvml, total = query_nvml_mem_gib(local_idx)
+        proc_nvml, dev_nvml, total, util = stats if stats is not None else query_nvml_stats(local_idx)
         tot = total if total is not None else torch.cuda.get_device_properties(local_idx).total_memory / 1024**3
         shown = proc_nvml if proc_nvml is not None else (dev_nvml if dev_nvml is not None else res)
-        return f"gpu{local_idx} {shown:.1f}/{tot:.1f} GiB (res {res:.1f}, alloc {alloc:.1f})"
+        u_str = f" util={util}%" if util is not None else ""
+        return f"gpu{local_idx} {shown:.1f}/{tot:.1f} GiB{u_str} (res {res:.1f}, alloc {alloc:.1f})"
     except Exception:
         return "gpu?"
 

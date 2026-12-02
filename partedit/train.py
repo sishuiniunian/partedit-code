@@ -1,7 +1,7 @@
 """Unified multi-GPU training loop for all 7 DiT-based Part_Edit methods on DiffSynth-Studio."""
 from __future__ import annotations
 
-import argparse, gc, importlib.util, json, math, os, random, shutil, time, traceback
+import argparse, gc, importlib.util, json, math, os, queue, random, shutil, threading, time, traceback
 from collections import deque
 from datetime import timedelta
 from pathlib import Path
@@ -12,7 +12,7 @@ import torch
 
 from partedit import FRAMEWORK, bootstrap_diffsynth, configure_models, resource_paths
 from partedit.config import cache_path_for, load_exp_config, resolve_under
-from partedit.log import atomic_write_json, fmt_eta, gpu_mem_str, log, query_nvml_mem_gib, record_failure, set_log_file, update_status
+from partedit.log import atomic_write_json, fmt_eta, gpu_mem_str, log, query_nvml_stats, record_failure, set_log_file, update_status
 from partedit.methods import get_method
 from partedit.modules import EXTRA_KEY_PREFIXES, install_checkpoint_policy
 
@@ -122,6 +122,42 @@ def _load_sample(base_files: list[Path], base_dir: Path, sidecar_dir: Optional[P
     return sh, po, ne
 
 
+def prefetch_iter(items, loader_fn, maxsize: int = 4):
+    """Single background thread prefetching CPU .pth samples (zero fork/IPC deadlock)."""
+    q: queue.Queue = queue.Queue(maxsize=maxsize)
+    stop = threading.Event()
+    def _worker():
+        try:
+            for item in items:
+                if stop.is_set(): break
+                q.put(("ok", item, loader_fn(item)))
+        except Exception as exc:
+            q.put(("err", None, exc))
+        finally:
+            q.put(("end", None, None))
+    t = threading.Thread(target=_worker, daemon=True); t.start()
+    try:
+        while True:
+            tag, item, val = q.get()
+            if tag == "end": break
+            if tag == "err": raise val
+            yield item, val
+    finally:
+        stop.set()
+        while not q.empty():
+            try: q.get_nowait()
+            except queue.Empty: break
+
+
+def _make_adamw(params, lr: float, weight_decay: float):
+    if torch.cuda.is_available():
+        try:
+            return torch.optim.AdamW(params, lr=lr, weight_decay=weight_decay, fused=True)
+        except Exception:
+            pass
+    return torch.optim.AdamW(params, lr=lr, weight_decay=weight_decay, foreach=False)
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--exp", required=True); ap.add_argument("--epochs", type=int, default=None)
@@ -180,7 +216,7 @@ def main() -> None:
         model._ddp_params_and_buffers_to_ignore = [n for n, p in model.named_parameters() if not p.requires_grad] + [n for n, _ in model.named_buffers()]
 
         trainable_params = [p for p in model.parameters() if p.requires_grad]
-        optimizer = torch.optim.AdamW(trainable_params, lr=float(tcfg["learning_rate"]), weight_decay=float(tcfg["weight_decay"]), foreach=False)
+        optimizer = _make_adamw(trainable_params, float(tcfg["learning_rate"]), float(tcfg["weight_decay"]))
         model, optimizer = accelerator.prepare(model, optimizer)
         unwrapped = accelerator.unwrap_model(model)
 
@@ -205,13 +241,16 @@ def main() -> None:
         for ep in range(start_ep, epochs):
             order, ep_t0, ep_losses = epoch_order(len(base_files), world, ep, seed), time.monotonic(), []
             s0 = start_s if ep == start_ep else 0
-            for s in range(s0, steps_per_epoch):
+            ep_steps = [(s, global_step + (s - s0)) for s in range(s0, steps_per_epoch)]
+            def _fetch(item):
+                s_i, g_i = item
+                is_anc = (pa_prob > 0.0) and (random.Random(seed * 1000003 + ep * 99991 + s_i * 9176 + 17).random() < pa_prob)
+                anc_rng = random.Random(seed * 7919 + g_i * 104729 + rank * 3571) if is_anc else None
+                return _load_sample(base_files, base_dir, sidecar_dir, method, order[s_i * world + rank],
+                                    anchor_files=anchor_files, is_anchor=is_anc, anchor_rng=anc_rng,
+                                    device=accelerator.device, gc_offload=gc_offload)
+            for (s, _), inputs in prefetch_iter(ep_steps, _fetch, maxsize=4):
                 st0 = time.monotonic()
-                is_anc = (pa_prob > 0.0) and (random.Random(seed * 1000003 + ep * 99991 + s * 9176 + 17).random() < pa_prob)
-                anc_rng = random.Random(seed * 7919 + global_step * 104729 + rank * 3571) if is_anc else None
-                inputs = _load_sample(base_files, base_dir, sidecar_dir, method, order[s * world + rank],
-                                      anchor_files=anchor_files, is_anchor=is_anc, anchor_rng=anc_rng,
-                                      device=accelerator.device, gc_offload=gc_offload)
                 optimizer.zero_grad(set_to_none=True)
                 with accelerator.accumulate(model):
                     loss = model({}, inputs=inputs)
@@ -221,10 +260,11 @@ def main() -> None:
                 if accelerator.is_main_process and (s == s0 or (s + 1) % 10 == 0 or (s + 1) == steps_per_epoch):
                     avg_l, sec_s, pct = sum(loss_win) / len(loss_win), sum(step_win) / len(step_win), 100.0 * global_step / max(1, total_steps)
                     eta = fmt_eta((total_steps - global_step) * sec_s)
-                    pn, _, _ = query_nvml_mem_gib(local_rank)
-                    if pn is not None: peak_nvml = max(peak_nvml, pn)
-                    log(stage, f"epoch {ep + 1}/{epochs} step {s + 1}/{steps_per_epoch} (global {global_step}/{total_steps}, {pct:.1f}%) loss={lv:.4f} avg={avg_l:.4f} | {sec_s:.2f} s/step | ETA exp {eta} | {gpu_mem_str(local_rank)}")
-                    update_status(suite_dir, experiment=cfg["experiment"], stage="train", epoch=f"{ep + 1}/{epochs}", step=f"{global_step}/{total_steps}", progress_pct=round(pct, 1), loss=round(avg_l, 4), eta=eta)
+                    st = query_nvml_stats(local_rank)
+                    nv = st[0] if st[0] is not None else st[1]
+                    if nv is not None: peak_nvml = max(peak_nvml, nv)
+                    log(stage, f"epoch {ep + 1}/{epochs} step {s + 1}/{steps_per_epoch} (global {global_step}/{total_steps}, {pct:.1f}%) loss={lv:.4f} avg={avg_l:.4f} | {sec_s:.2f} s/step | ETA exp {eta} | {gpu_mem_str(local_rank, st)}")
+                    update_status(suite_dir, experiment=cfg["experiment"], stage="train", epoch=f"{ep + 1}/{epochs}", step=f"{global_step}/{total_steps}", progress_pct=round(pct, 1), loss=round(avg_l, 4), eta=eta, gpu_util_pct=st[3])
                 if save_every > 0 and (s + 1) % save_every == 0 and (s + 1) < steps_per_epoch:
                     ts = time.monotonic()
                     p_ck = save_atomic_checkpoint(ckpt_root, unwrapped, optimizer, epoch=ep, step_in_epoch=s + 1, global_step=global_step, rank=rank, world=world, dist_gather_fn=_gather, barrier_fn=accelerator.wait_for_everyone)

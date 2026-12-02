@@ -12,9 +12,9 @@ import torch.distributed as dist
 from partedit import configure_models, resource_paths
 from partedit.config import cache_path_for, load_exp_config, resolve_under
 from partedit.keep_source import apply as apply_keep_source
-from partedit.log import atomic_write_json, fmt_eta, gpu_mem_str, log, query_nvml_mem_gib, record_failure, set_log_file, update_status
+from partedit.log import atomic_write_json, fmt_eta, gpu_mem_str, log, query_nvml_stats, record_failure, set_log_file, update_status
 from partedit.modules import export_text_bundle, install_checkpoint_policy, load_online_text
-from partedit.train import epoch_order, load_atomic_checkpoint, load_diffsynth_flux_train, recover_latest_dir, save_atomic_checkpoint
+from partedit.train import _make_adamw, epoch_order, load_atomic_checkpoint, load_diffsynth_flux_train, prefetch_iter, recover_latest_dir, save_atomic_checkpoint
 
 
 class TextTrainingModel(torch.nn.Module):
@@ -82,7 +82,7 @@ def main() -> None:
                 k = "dit" if n.startswith("flux.pipe.dit.") else ("t5" if n.startswith("text.t5.") else "clip")
                 grp[k].append(p)
         groups = [{"params": v, "lr": float(tcfg["learning_rate"] if k == "dit" else tcfg.get("text_learning_rate", 5e-5)), "name": k} for k, v in grp.items()]
-        optimizer = torch.optim.AdamW(groups, weight_decay=float(tcfg["weight_decay"]), foreach=False)
+        optimizer = _make_adamw(groups, float(tcfg["learning_rate"]), float(tcfg["weight_decay"]))
         wrapped = model
         if world > 1:
             model._ddp_params_and_buffers_to_ignore = [n for n, p in model.named_parameters() if not p.requires_grad] + [n for n, _ in model.named_buffers()]
@@ -108,9 +108,8 @@ def main() -> None:
         for ep in range(start_ep, epochs):
             order, ep_t0, ep_losses = epoch_order(len(files), world, ep, seed), time.monotonic(), []
             s0 = start_s if ep == start_ep else 0
-            for s in range(s0, steps_per_epoch):
+            for s, cached in prefetch_iter(range(s0, steps_per_epoch), lambda s_i: torch.load(files[order[s_i * world + rank]], map_location="cpu", weights_only=False)):
                 st0 = time.monotonic()
-                cached = torch.load(files[order[s * world + rank]], map_location="cpu", weights_only=False)
                 optimizer.zero_grad(set_to_none=True)
                 loss = wrapped(copy.deepcopy(cached))
                 if not torch.isfinite(loss): raise RuntimeError(f"Non-finite loss at ep={ep} s={s}: {loss}")
@@ -119,10 +118,11 @@ def main() -> None:
                 if rank == 0 and (s == s0 or (s + 1) % 10 == 0 or (s + 1) == steps_per_epoch):
                     avg_l, sec_s, pct = sum(loss_win) / len(loss_win), sum(step_win) / len(step_win), 100.0 * global_step / max(1, total_steps)
                     eta = fmt_eta((total_steps - global_step) * sec_s)
-                    pn, _, _ = query_nvml_mem_gib(local_rank)
-                    if pn is not None: peak_nvml = max(peak_nvml, pn)
-                    log(stage, f"epoch {ep + 1}/{epochs} step {s + 1}/{steps_per_epoch} (global {global_step}/{total_steps}, {pct:.1f}%) loss={lv:.4f} avg={avg_l:.4f} | {sec_s:.2f} s/step | ETA exp {eta} | {gpu_mem_str(local_rank)}")
-                    update_status(suite_dir, experiment=cfg["experiment"], stage="train", epoch=f"{ep + 1}/{epochs}", step=f"{global_step}/{total_steps}", progress_pct=round(pct, 1), loss=round(avg_l, 4), eta=eta)
+                    st = query_nvml_stats(local_rank)
+                    nv = st[0] if st[0] is not None else st[1]
+                    if nv is not None: peak_nvml = max(peak_nvml, nv)
+                    log(stage, f"epoch {ep + 1}/{epochs} step {s + 1}/{steps_per_epoch} (global {global_step}/{total_steps}, {pct:.1f}%) loss={lv:.4f} avg={avg_l:.4f} | {sec_s:.2f} s/step | ETA exp {eta} | {gpu_mem_str(local_rank, st)}")
+                    update_status(suite_dir, experiment=cfg["experiment"], stage="train", epoch=f"{ep + 1}/{epochs}", step=f"{global_step}/{total_steps}", progress_pct=round(pct, 1), loss=round(avg_l, 4), eta=eta, gpu_util_pct=st[3])
                 if save_every > 0 and (s + 1) % save_every == 0 and (s + 1) < steps_per_epoch:
                     ts = time.monotonic()
                     p_ck = save_atomic_checkpoint(ckpt_root, model, optimizer, epoch=ep, step_in_epoch=s + 1, global_step=global_step, rank=rank, world=world, dist_gather_fn=_gather, barrier_fn=_barrier)

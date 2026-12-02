@@ -63,5 +63,5 @@ class LPIPSAlex(nn.Module):
 
     def spatial(self, img_a: np.ndarray, img_b: np.ndarray) -> np.ndarray:
         def _prep(x):
-            return torch.from_numpy(np.ascontiguousarray(x)).permute(2, 0, 1)[None].float().to(self.device) / 255.0
+            return torch.from_numpy(np.array(x, copy=True)).permute(2, 0, 1)[None].float().to(self.device) / 255.0
         return self.forward(_prep(img_a), _prep(img_b))[0, 0].float().cpu().numpy()
