@@ -65,7 +65,8 @@ def main() -> None:
     bootstrap_diffsynth(offline=True)
     ap = argparse.ArgumentParser()
     ap.add_argument("--exp", required=True); ap.add_argument("--shard", default="0/1")
-    ap.add_argument("--ckpt", default=None); ap.add_argument("--suite", default=os.environ.get("SUITE", "main_5ep"))
+    ap.add_argument("--ckpt", default=None); ap.add_argument("--eval-tag", default=None)
+    ap.add_argument("--suite", default=os.environ.get("SUITE", "main_5ep"))
     ap.add_argument("--resources", default=os.environ.get("PART_EDIT_RESOURCES", "/resources"))
     ap.add_argument("--limit", type=int, default=int(os.environ["LIMIT"]) if os.environ.get("LIMIT") else None)
     args = ap.parse_args()
@@ -76,9 +77,11 @@ def main() -> None:
     paths = resource_paths(args.resources); os.environ["PART_EDIT_RESOURCES"] = str(paths["root"])
     model_root, ds_root = configure_models(paths["root"]), paths["datasets"] / cfg["dataset"]
     exp_dir = paths["outputs"] / args.suite / cfg["experiment"]
-    preds_dir = exp_dir / "preds"; preds_dir.mkdir(parents=True, exist_ok=True)
-    set_log_file(exp_dir / "logs" / f"infer_shard{shard_idx}.log")
-    stage = f"{cfg['experiment']} | infer"
+    eval_root = (exp_dir / f"eval_{args.eval_tag}") if args.eval_tag else exp_dir
+    preds_dir = eval_root / "preds"; preds_dir.mkdir(parents=True, exist_ok=True)
+    log_name = f"infer_{args.eval_tag}_shard{shard_idx}.log" if args.eval_tag else f"infer_shard{shard_idx}.log"
+    set_log_file(exp_dir / "logs" / log_name)
+    stage = f"{cfg['experiment']} | infer:{args.eval_tag}" if args.eval_tag else f"{cfg['experiment']} | infer"
     if torch.cuda.is_available() and icfg.get("memory_budget_gib"):
         torch.cuda.set_per_process_memory_fraction(min(0.94, float(icfg["memory_budget_gib"]) * 1024**3 / torch.cuda.get_device_properties(0).total_memory))
     rows = load_records(ds_root / "manifests/test.jsonl", ds_root, "infer", limit=limit)[shard_idx::num_shards]
@@ -88,12 +91,14 @@ def main() -> None:
 
     default_ckpt = exp_dir / "lora" / ("final" if method.uses_text_trainer else "final.safetensors")
     ckpt_path = Path(args.ckpt) if args.ckpt else default_ckpt
-    log(stage, f"shard {shard_idx + 1}/{num_shards}: loading GPU-resident pipeline ({len(pending)}/{len(rows)} pending)...")
+    if not ckpt_path.exists():
+        raise FileNotFoundError(f"Checkpoint not found: {ckpt_path}")
+    log(stage, f"shard {shard_idx + 1}/{num_shards}: loading GPU-resident pipeline from {ckpt_path.name} ({len(pending)}/{len(rows)} pending)...")
     pipe = _load_infer_pipe(cfg, method, ckpt_path, model_root)
     if torch.cuda.is_available():
         torch.cuda.reset_peak_memory_stats()
 
-    fail_path = exp_dir / f"failures.shard{shard_idx}.jsonl"
+    fail_path = eval_root / f"failures.shard{shard_idx}.jsonl"
     steps, guidance, seed = int(icfg["steps"]), float(icfg["guidance"]), int(icfg["seed"])
     n_new = n_fail = 0
     nvml_samples: list[float] = []
@@ -146,7 +151,7 @@ def main() -> None:
         "peak_nvml_gib": round(max(nvml_samples), 3) if nvml_samples else 0.0,
         "steady_nvml_gib": round(sum(nvml_samples) / len(nvml_samples), 3) if nvml_samples else 0.0,
     }
-    atomic_write_json(exp_dir / f"infer_perf.shard{shard_idx}.json", perf)
+    atomic_write_json(eval_root / f"infer_perf.shard{shard_idx}.json", perf)
     log(stage, f"shard {shard_idx + 1}/{num_shards} DONE | {perf}")
     if n_fail:
         raise SystemExit(1)

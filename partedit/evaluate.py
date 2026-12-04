@@ -28,6 +28,18 @@ EXTRA = [
     "psnr_full", "ssim_full", "LPIPS_target_inside",
 ]
 MAIN = PROTOCOL + EXTRA
+SUMMARY_MD_COLS = PROTOCOL + [
+    "deltaE00_reference", "deltaE00_target_hex", "color_error_reduction",
+    "LPIPS_target_inside", "psnr_full", "ssim_full",
+]
+DIST_METRICS = [
+    "deltaE00_target", "deltaE00_reference", "deltaE00_target_hex", "color_error_reduction",
+    "iou", "COR", "LPIPS_non_target", "LPIPS_target_inside", "SSIM_L_target", "PSNR_target_dB",
+]
+DE_METRICS = ("deltaE00_target", "deltaE00_reference", "deltaE00_target_hex")
+DE_THRESHOLDS = (2.0, 5.0, 10.0)
+DEFAULT_CONT_EXPS = ["exp08_sca_v2", "exp07_sca_v1", "exp04_color_token", "exp06_vae_swatch", "exp05_controlnet"]
+DEFAULT_EVAL_EPOCHS = [0, 4, 9, 14, 19]
 _CTX = {}
 
 
@@ -85,6 +97,15 @@ def scalar_metrics(pred, orig, expected, gt, target_rgb, lp_net=None, threshold:
     return r
 
 
+def _add_dist_stats(s: dict, m: str, vals: np.ndarray) -> None:
+    q25, med, q75, p90 = np.percentile(vals, [25.0, 50.0, 75.0, 90.0])
+    s[m + "_std"] = float(vals.std(ddof=1)) if len(vals) > 1 else 0.0
+    s[m + "_median"], s[m + "_q25"], s[m + "_q75"], s[m + "_p90"] = float(med), float(q25), float(q75), float(p90)
+    if m in DE_METRICS:
+        for thr in DE_THRESHOLDS:
+            s[f"{m}_lt{int(thr)}_pct"] = float(100.0 * np.mean(vals < thr))
+
+
 def summarize(rows, seed: int = 42, n_boot: int = 2000):
     rng = np.random.default_rng(seed)
     s = {"cases": len(rows)}
@@ -97,7 +118,43 @@ def summarize(rows, seed: int = 42, n_boot: int = 2000):
         boot = vals[rng.integers(0, len(vals), (n_boot, len(vals)))].mean(axis=1)
         lo, hi = np.percentile(boot, [2.5, 97.5])
         s[m + "_CI95_low"], s[m + "_CI95_high"], s[m + "_n"] = float(lo), float(hi), int(len(vals))
+        _add_dist_stats(s, m, vals)
     return s
+
+
+def _load_enriched_summary(metrics_dir: Path) -> dict:
+    data = json.loads((metrics_dir / "summary.json").read_text(encoding="utf-8"))
+    per_case = metrics_dir / "per_case.csv"
+    if ("deltaE00_target_median" in data and "deltaE00_target_lt5_pct" in data) or not per_case.is_file():
+        return data
+    cols: dict[str, list[float]] = {m: [] for m in MAIN}
+    with per_case.open("r", encoding="utf-8-sig", newline="") as f:
+        for row in csv.DictReader(f):
+            for m in MAIN:
+                raw = row.get(m, "")
+                if raw != "":
+                    try:
+                        v = float(raw)
+                        if math.isfinite(v):
+                            cols[m].append(v)
+                    except ValueError:
+                        pass
+    for m, arr in cols.items():
+        if arr and f"{m}_median" not in data:
+            _add_dist_stats(data, m, np.asarray(arr, dtype=np.float64))
+    return data
+
+
+def _csv_metric_fields() -> list[str]:
+    fields = list(MAIN)
+    fields += [f"{m}_{suf}" for m in MAIN for suf in ("CI95_low", "CI95_high")]
+    fields += [f"{m}_{suf}" for m in DIST_METRICS for suf in ("std", "median", "q25", "q75", "p90")]
+    fields += [f"{m}_lt{int(t)}_pct" for m in DE_METRICS for t in DE_THRESHOLDS]
+    return fields
+
+
+def _fmt_num(val, digits: int) -> str:
+    return f"{val:.{digits}f}" if isinstance(val, (int, float)) and math.isfinite(val) else ""
 
 
 def _init_worker(gpu_q, use_lpips, ds_root, pred_dir):
@@ -132,39 +189,114 @@ def _eval_one(row):
 
 def write_suite_summary(suite_dir: Path) -> None:
     base = load_base_config()
-    rows = []
+    csv_metrics = _csv_metric_fields()
+    rows_csv, rows_md, records_json = [], [], []
     for exp in base["suite_order"]:
         edir = suite_dir / exp
-        sp = edir / "metrics" / "summary.json"
-        if sp.is_file():
-            data = json.loads(sp.read_text(encoding="utf-8"))
-            status = "done"
+        mdir = edir / "metrics"
+        if (mdir / "summary.json").is_file():
+            data, status = _load_enriched_summary(mdir), "done"
         elif (edir / "FAILED").is_file():
             data, status = {}, "failed"
         else:
             data, status = {}, "pending"
-        rec = {"experiment": exp, "status": status, "cases": data.get("cases", "")}
-        for k in PROTOCOL:
-            rec[k] = f"{data[k]:.4f}" if isinstance(data.get(k), (int, float)) else ""
-        rows.append(rec)
+        rec_csv = {"experiment": exp, "status": status, "cases": data.get("cases", "")}
+        for k in csv_metrics:
+            rec_csv[k] = _fmt_num(data.get(k), 6)
+        rows_csv.append(rec_csv)
+        rec_md = {"experiment": exp, "status": status, "cases": data.get("cases", "")}
+        for k in SUMMARY_MD_COLS:
+            rec_md[k] = _fmt_num(data.get(k), 4)
+        rows_md.append(rec_md)
+        records_json.append({"experiment": exp, "status": status, "summary": data})
 
-    csv_path = suite_dir / "summary.csv"
-    with csv_path.open("w", newline="", encoding="utf-8") as f:
-        w = csv.DictWriter(f, fieldnames=["experiment", "status", "cases"] + PROTOCOL)
+    csv_fields = ["experiment", "status", "cases"] + csv_metrics
+    with (suite_dir / "summary.csv").open("w", newline="", encoding="utf-8") as f:
+        w = csv.DictWriter(f, fieldnames=csv_fields)
         w.writeheader()
-        w.writerows(rows)
+        w.writerows(rows_csv)
 
-    cols = ["experiment", "status", "cases"] + PROTOCOL
+    cols = ["experiment", "status", "cases"] + SUMMARY_MD_COLS
     md = ["| " + " | ".join(cols) + " |", "| " + " | ".join(["---"] * len(cols)) + " |"]
-    for r in rows:
+    for r in rows_md:
         md.append("| " + " | ".join(str(r[c]) for c in cols) + " |")
     (suite_dir / "summary.md").write_text("\n".join(md) + "\n", encoding="utf-8")
+    atomic_write_json(suite_dir / "summary.json", {"suite": suite_dir.name, "records": records_json})
+
+
+def write_multiepoch_summary(
+    suite_dir: Path,
+    exps: list[str] | None = None,
+    eval_epochs: list[int] | None = None,
+    prefix: str = "summary_20ep",
+) -> None:
+    exps = exps or DEFAULT_CONT_EXPS
+    eval_epochs = eval_epochs if eval_epochs is not None else DEFAULT_EVAL_EPOCHS
+    csv_metrics = _csv_metric_fields()
+    rows_csv, rows_md, records_json = [], [], []
+
+    for exp in exps:
+        edir = suite_dir / exp
+        for ep_idx in eval_epochs:
+            mdir = edir / f"eval_ep{ep_idx}" / "metrics"
+            pdir = edir / f"eval_ep{ep_idx}" / "preds"
+            if not (mdir / "summary.json").is_file() and ep_idx == 4 and (edir / "metrics" / "summary.json").is_file():
+                mdir, pdir = edir / "metrics", edir / "preds"
+            if (mdir / "summary.json").is_file():
+                data, status = _load_enriched_summary(mdir), "done"
+            elif (edir / "FAILED").is_file():
+                data, status = {}, "failed"
+            else:
+                data, status = {}, "pending"
+
+            meta = {"experiment": exp, "epoch": ep_idx + 1, "epoch_idx": ep_idx, "status": status, "cases": data.get("cases", "")}
+            rec_csv = dict(meta)
+            for k in csv_metrics:
+                rec_csv[k] = _fmt_num(data.get(k), 6)
+            rows_csv.append(rec_csv)
+
+            rec_md = dict(meta)
+            for k in SUMMARY_MD_COLS:
+                rec_md[k] = _fmt_num(data.get(k), 4)
+            rows_md.append(rec_md)
+
+            records_json.append({
+                "experiment": exp, "epoch": ep_idx + 1, "epoch_idx": ep_idx, "status": status,
+                "metrics_dir": str(mdir) if (mdir / "summary.json").is_file() else "",
+                "per_case_csv": str(mdir / "per_case.csv") if (mdir / "per_case.csv").is_file() else "",
+                "preds_dir": str(pdir) if pdir.is_dir() else "",
+                "summary": data,
+            })
+
+    csv_fields = ["experiment", "epoch", "epoch_idx", "status", "cases"] + csv_metrics
+    with (suite_dir / f"{prefix}.csv").open("w", newline="", encoding="utf-8") as f:
+        w = csv.DictWriter(f, fieldnames=csv_fields)
+        w.writeheader()
+        w.writerows(rows_csv)
+
+    cols = ["experiment", "epoch", "epoch_idx", "status", "cases"] + SUMMARY_MD_COLS
+    md = ["| " + " | ".join(cols) + " |", "| " + " | ".join(["---"] * len(cols)) + " |"]
+    for r in rows_md:
+        md.append("| " + " | ".join(str(r[c]) for c in cols) + " |")
+    (suite_dir / f"{prefix}.md").write_text("\n".join(md) + "\n", encoding="utf-8")
+    atomic_write_json(
+        suite_dir / f"{prefix}.json",
+        {"suite": suite_dir.name, "experiments": exps, "eval_epochs": eval_epochs, "records": records_json},
+    )
+
+
+def _parse_tokens(raw: str | None) -> list[str]:
+    return [t for t in re.split(r"[\s,]+", (raw or "").strip()) if t]
 
 
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--exp", default=None)
+    ap.add_argument("--eval-tag", default=None)
     ap.add_argument("--summarize-suite", action="store_true")
+    ap.add_argument("--summarize-multiepoch", action="store_true")
+    ap.add_argument("--exps", default=None)
+    ap.add_argument("--eval-epochs", default=None)
     ap.add_argument("--resources", default=os.environ.get("PART_EDIT_RESOURCES", "/resources"))
     ap.add_argument("--suite", default=os.environ.get("SUITE", "main_5ep"))
     ap.add_argument("--limit", type=int, default=int(os.environ["LIMIT"]) if os.environ.get("LIMIT") else None)
@@ -181,16 +313,26 @@ def main() -> None:
         print((suite_dir / "summary.md").read_text(encoding="utf-8"), flush=True)
         return
 
+    if args.summarize_multiepoch:
+        exps = _parse_tokens(args.exps) or DEFAULT_CONT_EXPS
+        ep_toks = _parse_tokens(args.eval_epochs)
+        eval_epochs = [int(x) for x in ep_toks] if ep_toks else DEFAULT_EVAL_EPOCHS
+        write_multiepoch_summary(suite_dir, exps=exps, eval_epochs=eval_epochs)
+        print((suite_dir / "summary_20ep.md").read_text(encoding="utf-8"), flush=True)
+        return
+
     if not args.exp:
-        raise ValueError("Pass --exp <name> or --summarize-suite")
+        raise ValueError("Pass --exp <name>, --summarize-suite, or --summarize-multiepoch")
     cfg = load_exp_config(args.exp)
     limit = args.limit if args.limit is not None else cfg.get("limit")
     ds_root = paths["datasets"] / cfg["dataset"]
     exp_dir = suite_dir / cfg["experiment"]
-    pred_dir, out_dir = exp_dir / "preds", exp_dir / "metrics"
+    eval_root = (exp_dir / f"eval_{args.eval_tag}") if args.eval_tag else exp_dir
+    pred_dir, out_dir = eval_root / "preds", eval_root / "metrics"
     out_dir.mkdir(parents=True, exist_ok=True)
-    set_log_file(exp_dir / "logs" / "eval.log")
-    stage = f"{cfg['experiment']} | eval"
+    log_name = f"eval_{args.eval_tag}.log" if args.eval_tag else "eval.log"
+    set_log_file(exp_dir / "logs" / log_name)
+    stage = f"{cfg['experiment']} | eval:{args.eval_tag}" if args.eval_tag else f"{cfg['experiment']} | eval"
 
     rows = load_records(ds_root / "manifests/test.jsonl", ds_root, "eval", limit=limit)
     log(stage, f"START scoring {len(rows)} predictions from {pred_dir}")
@@ -229,7 +371,8 @@ def main() -> None:
     summary = summarize(results)
     atomic_write_json(out_dir / "summary.json", summary)
     write_suite_summary(suite_dir)
-    main_str = " | ".join(f"{k}={summary[k]:.4f}" for k in PROTOCOL if summary.get(k) is not None)
+    log_keys = PROTOCOL + ["deltaE00_reference", "deltaE00_target_hex"]
+    main_str = " | ".join(f"{k}={summary[k]:.4f}" for k in log_keys if summary.get(k) is not None)
     log(stage, f"DONE ({summary['cases']} cases in {time.monotonic() - t0:.1f}s) | {main_str}")
 
 

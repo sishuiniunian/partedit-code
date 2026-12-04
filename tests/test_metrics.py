@@ -9,7 +9,7 @@ import unittest
 import numpy as np
 
 from partedit import metrics_core as core
-from partedit.evaluate import write_suite_summary
+from partedit.evaluate import MAIN, summarize, write_multiepoch_summary, write_suite_summary
 
 
 class MetricsTest(unittest.TestCase):
@@ -69,17 +69,75 @@ class MetricsTest(unittest.TestCase):
         self.assertGreater(n, 0)
 
     def test_write_suite_summary(self):
+        import csv
         with tempfile.TemporaryDirectory() as td:
             sdir = Path(td)
             mdir = sdir / "exp07_sca_v1" / "metrics"
             mdir.mkdir(parents=True)
-            (mdir / "summary.json").write_text(json.dumps({"cases": 10, "deltaE00_target": 2.5, "iou": 0.85}))
+            # Legacy summary.json without median/pass-rate fields + sibling per_case.csv
+            (mdir / "summary.json").write_text(json.dumps({
+                "cases": 4, "deltaE00_target": 2.5, "deltaE00_reference": 4.2,
+                "deltaE00_target_hex": 3.1, "iou": 0.85,
+            }))
+            with (mdir / "per_case.csv").open("w", newline="", encoding="utf-8-sig") as f:
+                w = csv.DictWriter(f, fieldnames=["sample_id", "deltaE00_target", "deltaE00_reference", "deltaE00_target_hex", "iou"])
+                w.writeheader()
+                for i, (dt, dr, dh) in enumerate([(1.0, 2.0, 1.5), (1.8, 4.0, 2.5), (3.2, 6.0, 4.0), (4.0, 4.8, 4.4)]):
+                    w.writerow({"sample_id": f"s{i}", "deltaE00_target": dt, "deltaE00_reference": dr, "deltaE00_target_hex": dh, "iou": 0.85})
             (sdir / "exp01_rgb_precolor").mkdir(parents=True)
             (sdir / "exp01_rgb_precolor" / "FAILED").write_text("boom")
             write_suite_summary(sdir)
-            md = (sdir / "summary.md").read_text()
-            self.assertIn("exp07_sca_v1 | done | 10 | 2.5000", md)
+            md = (sdir / "summary.md").read_text(encoding="utf-8")
+            self.assertIn("exp07_sca_v1 | done | 4 | 2.5000", md)
+            self.assertIn("deltaE00_reference", md)
+            self.assertIn("4.2000", md)
             self.assertIn("exp01_rgb_precolor | failed", md)
+            with (sdir / "summary.csv").open("r", encoding="utf-8") as f:
+                rows = {r["experiment"]: r for r in csv.DictReader(f)}
+            for m in MAIN:
+                self.assertIn(m, rows["exp07_sca_v1"])
+            self.assertEqual(float(rows["exp07_sca_v1"]["deltaE00_target_lt2_pct"]), 50.0)
+            self.assertEqual(float(rows["exp07_sca_v1"]["deltaE00_target_lt5_pct"]), 100.0)
+            self.assertAlmostEqual(float(rows["exp07_sca_v1"]["deltaE00_target_median"]), 2.5, places=5)
+
+    def test_summarize_and_multiepoch_summary(self):
+        import csv
+        rows = [
+            {"deltaE00_target": 1.5, "deltaE00_reference": 3.0, "deltaE00_target_hex": 2.0, "iou": 0.70, "PSNR_target_dB": 22.0},
+            {"deltaE00_target": 4.5, "deltaE00_reference": 6.0, "deltaE00_target_hex": 5.5, "iou": 0.74, "PSNR_target_dB": 24.0},
+            {"deltaE00_target": 12.0, "deltaE00_reference": 11.0, "deltaE00_target_hex": 13.0, "iou": 0.72, "PSNR_target_dB": 20.0},
+        ]
+        s = summarize(rows, seed=42, n_boot=200)
+        self.assertAlmostEqual(s["deltaE00_target"], 6.0, places=6)
+        self.assertAlmostEqual(s["deltaE00_target_median"], 4.5, places=6)
+        self.assertAlmostEqual(s["deltaE00_target_lt2_pct"], 100.0 / 3.0, places=4)
+        self.assertAlmostEqual(s["deltaE00_target_lt5_pct"], 200.0 / 3.0, places=4)
+        self.assertAlmostEqual(s["deltaE00_target_lt10_pct"], 200.0 / 3.0, places=4)
+
+        with tempfile.TemporaryDirectory() as td:
+            sdir = Path(td)
+            # ep4 stored in legacy main_5ep metrics/ dir (fallback test)
+            ep4_dir = sdir / "exp08_sca_v2" / "metrics"
+            ep4_dir.mkdir(parents=True)
+            (ep4_dir / "summary.json").write_text(json.dumps(s))
+            # ep19 stored in eval_ep19/metrics/
+            ep19_dir = sdir / "exp08_sca_v2" / "eval_ep19" / "metrics"
+            ep19_dir.mkdir(parents=True)
+            s19 = dict(s, deltaE00_target=2.1, deltaE00_reference=3.4, PSNR_target_dB=27.5)
+            (ep19_dir / "summary.json").write_text(json.dumps(s19))
+
+            write_multiepoch_summary(sdir, exps=["exp08_sca_v2", "exp07_sca_v1"], eval_epochs=[0, 4, 19])
+            with (sdir / "summary_20ep.csv").open("r", encoding="utf-8") as f:
+                out_rows = list(csv.DictReader(f))
+            self.assertEqual(len(out_rows), 6)
+            by_key = {(r["experiment"], int(r["epoch_idx"])): r for r in out_rows}
+            self.assertEqual(by_key[("exp08_sca_v2", 0)]["status"], "pending")
+            self.assertEqual(by_key[("exp08_sca_v2", 4)]["status"], "done")
+            self.assertEqual(int(by_key[("exp08_sca_v2", 4)]["epoch"]), 5)
+            self.assertAlmostEqual(float(by_key[("exp08_sca_v2", 19)]["deltaE00_target"]), 2.1, places=5)
+            self.assertAlmostEqual(float(by_key[("exp08_sca_v2", 19)]["deltaE00_reference"]), 3.4, places=5)
+            jdata = json.loads((sdir / "summary_20ep.json").read_text(encoding="utf-8"))
+            self.assertEqual(len(jdata["records"]), 6)
 
 
 if __name__ == "__main__":
