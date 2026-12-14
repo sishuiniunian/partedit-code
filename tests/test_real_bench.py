@@ -36,3 +36,28 @@ class RealBench(unittest.TestCase):
         popen.return_value.wait.return_value = 1
         with self.assertRaises(RuntimeError):
             launch([], "dummy", devices, 2)
+
+    def test_tables_resume_and_cleanup(self):
+        from partedit.real_bench import clean_temporary, publish, score_checkpoint
+        with tempfile.TemporaryDirectory() as work:
+            out = Path(work)
+            (out / "preds").mkdir()
+            old = out / "preds/old.png"
+            old.touch()
+            clean_temporary(out, [old])
+            self.assertTrue(old.exists())
+            (out / ".temporary_predictions").touch()
+            new = out / "preds/new.png"
+            new.touch()
+            (out / "metrics").mkdir()
+            (out / "metrics/per_case.csv").write_text("sample_id\nnew")
+            (out / "metrics/summary.json").write_text('{"cases": 1, "iou": 0.72}')
+            publish(out, [dict(experiment="exp04", epoch=4, cases=1, iou=0.72)])
+            clean_temporary(out, [new])
+            self.assertTrue(old.exists())
+            self.assertFalse(new.exists())
+            self.assertFalse((out / "index.html").exists())
+            self.assertFalse((out / "inputs").exists())
+            self.assertNotIn("preds", (out / "summary.csv").read_text())
+            with patch("partedit.real_bench.launch", side_effect=AssertionError):
+                self.assertEqual(score_checkpoint(out, [new], [], None, ["0"], False)["iou"], 0.72)

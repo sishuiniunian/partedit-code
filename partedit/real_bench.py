@@ -5,12 +5,10 @@ import argparse
 import csv
 import fcntl
 import hashlib
-import html
 import json
 import os
 from pathlib import Path
 import re
-import shutil
 import subprocess
 import sys
 import time
@@ -48,14 +46,12 @@ def discover(folder, every, epochs=None, experiments=None):
     return sorted(jobs)
 
 
-def validate(manifest, limit, score):
+def validate(manifest, limit):
     data = manifest.parent
-    rows = load_records(manifest, data, "eval" if score else "infer", limit)
+    rows = load_records(manifest, data, "eval", limit)
     digest = hashlib.sha256(manifest.read_bytes())
     for row in rows:
-        keys = ["flux_fill_image", "flux_fill_mask"]
-        if score:
-            keys += ["image", "exact_mask"]
+        keys = ["flux_fill_image", "flux_fill_mask", "image", "exact_mask"]
         for key in keys:
             path = resolve_under(data, row[key])
             with Image.open(path) as im:
@@ -97,39 +93,65 @@ def launch(common, ckpt, gpus, count):
                 p.wait()
 
 
-def publish(out, data, rows, results):
-    # Portable side-by-side viewer, with no server or external URLs.
-    assets = out / "inputs"
-    assets.mkdir(exist_ok=True)
-    for row in rows:
-        for key in ("flux_fill_image", "flux_fill_mask", "image"):
-            if row.get(key):
-                dst = assets / (row["sample_id"] + "_" + key + ".png")
-                if not dst.exists():
-                    shutil.copyfile(resolve_under(data, row[key]), dst)
+def publish(out, results):
     fields = ["experiment", "epoch", "cases", "deltaE00_target_hex", "deltaE00_target",
-              "iou", "precision", "COR", "LPIPS_non_target", "preds"]
-    with (out / "summary.csv").open("w", newline="", encoding="utf-8-sig") as f:
+              "iou", "precision", "COR"]
+    if any(row.get("LPIPS_non_target") is not None for row in results):
+        fields.append("LPIPS_non_target")
+    temp = out / ".summary.csv.tmp"
+    with temp.open("w", newline="", encoding="utf-8-sig") as f:
         writer = csv.DictWriter(f, fields, extrasaction="ignore")
         writer.writeheader()
         writer.writerows(results)
-    with (out / "index.html").open("w", encoding="utf-8") as f:
-        f.write("""<!doctype html><meta charset=utf-8><title>Part Edit · Real Bench</title>
-<style>body{font:16px system-ui;margin:24px;background:#f4f6fb;color:#183049}
-section{display:flex;overflow:auto;gap:12px}figure{margin:0;background:white;padding:10px}
-img{width:280px;height:280px;object-fit:contain}h3{margin-top:36px}</style>
-<h1>Part Edit · Real Bench</h1><a href="summary.csv">汇总 CSV</a>""")
-        for row in rows:
-            sid = row["sample_id"]
-            color = "#%02X%02X%02X" % tuple(row["target_rgb"])
-            f.write(f'<h3>{sid} · <span style="background:{color}">　　 </span> {color}</h3><section>')
-            cells = [("原图", f"inputs/{sid}_flux_fill_image.png"), ("粗掩码", f"inputs/{sid}_flux_fill_mask.png")]
-            if row.get("image"):
-                cells.append(("参考图", f"inputs/{sid}_image.png"))
-            cells += [(f"{r['experiment']} · Ep{r['epoch']}", f"{r['preds']}/{sid}.png") for r in results]
-            for label, src in cells:
-                f.write(f'<figure><a href="{html.escape(src)}"><img loading="lazy" src="{html.escape(src)}"></a><figcaption>{html.escape(label)}</figcaption></figure>')
-            f.write("</section>")
+    temp.replace(out / "summary.csv")
+
+
+def print_table(results):
+    def value(x):
+        return "-" if x is None else f"{x:.4f}" if isinstance(x, float) else str(x)
+
+    columns = ["experiment", "epoch", "cases", "deltaE00_target_hex", "deltaE00_target",
+               "iou", "precision", "COR"]
+    header = ["Model", "Ep", "N", "DE00_HEX", "DE00_ref", "IoU", "Precision", "COR"]
+    if any(row.get("LPIPS_non_target") is not None for row in results):
+        columns.append("LPIPS_non_target")
+        header.append("LPIPS_nt")
+    rows = [header] + [[value(row.get(k)) for k in columns] for row in results]
+    widths = [max(map(len, col)) for col in zip(*rows)]
+    for row in rows:
+        print("  ".join(v.ljust(n) if i == 0 else v.rjust(n)
+                        for i, (v, n) in enumerate(zip(row, widths))), flush=True)
+
+
+def score_checkpoint(dest, files, common, ckpt, gpus, lpips):
+    summary = dest / "metrics/summary.json"
+    details = dest / "metrics/per_case.csv"
+    marker = dest / ".temporary_predictions"
+    metrics = json.loads(summary.read_text()) if summary.is_file() else {}
+    if (metrics.get("cases") != len(files) or not details.is_file()
+            or (lpips and metrics.get("LPIPS_non_target") is None)):
+        # Never mark a prediction directory from an earlier version for cleanup.
+        if not (dest / "preds").exists():
+            marker.touch()
+        if not all(p.is_file() for p in files):
+            launch(common, ckpt, gpus, len(files))
+        if not all(p.is_file() for p in files):
+            raise RuntimeError(f"Incomplete predictions in {dest}")
+        subprocess.run([sys.executable, "-m", "partedit.evaluate", *common,
+                        "--workers", str(len(gpus)), *([] if lpips else ["--no-lpips"])],
+                       env=worker_env(gpus), check=True)
+        metrics = json.loads(summary.read_text())
+        if metrics.get("cases") != len(files) or not details.is_file():
+            raise RuntimeError(f"Incomplete evaluation in {dest}")
+    return metrics
+
+
+def clean_temporary(dest, files):
+    marker = dest / ".temporary_predictions"
+    if marker.is_file() and not (dest / "preds").is_symlink():
+        for path in files:
+            path.unlink(missing_ok=True)
+        marker.unlink()
 
 
 def main():
@@ -144,7 +166,6 @@ def main():
     ap.add_argument("--limit", type=int)
     ap.add_argument("--watch", type=int, default=0, metavar="SECONDS")
     ap.add_argument("--dry-run", action="store_true")
-    ap.add_argument("--infer-only", action="store_true")
     ap.add_argument("--lpips", action="store_true")
     args = ap.parse_args()
     gpus = [s.strip() for s in args.gpus.split(",")]
@@ -159,7 +180,7 @@ def main():
     if not folder.is_dir():
         ap.error(f"No checkpoint suite at {folder}")
     manifest = (args.manifest or paths["datasets"] / "real_bench_pairs" / DEFAULT).resolve()
-    rows, digest = validate(manifest, args.limit, not args.infer_only)
+    rows, digest = validate(manifest, args.limit)
     name = re.sub(r"[^A-Za-z0-9_.-]", "_", manifest.stem)
     suite = f"real_bench/{args.suite}/{name}-{len(rows)}-{digest}"
     out = paths["outputs"] / suite
@@ -201,29 +222,16 @@ def main():
                 if not stamp.exists():
                     atomic_write_json(stamp, info)
                 files = [preds / (r["sample_id"]+".png") for r in rows]
-                summary = dest / "metrics/summary.json"
-                if not all(p.is_file() for p in files):
-                    summary.unlink(missing_ok=True)
-                    launch(common, ckpt, gpus, len(rows))
-                if not all(p.is_file() for p in files):
-                    raise RuntimeError(f"Incomplete predictions in {preds}")
-                metrics = {}
-                if not args.infer_only:
-                    if not summary.exists() or (args.lpips and json.loads(summary.read_text()).get("LPIPS_non_target") is None):
-                        subprocess.run([sys.executable, "-m", "partedit.evaluate", *common,
-                                        "--workers", str(len(gpus)), *([] if args.lpips else ["--no-lpips"])],
-                                       env=worker_env(gpus), check=True)
-                    metrics = json.loads(summary.read_text())
-                results.append(dict(metrics, experiment=exp, epoch=ep, cases=len(rows),
-                                    preds=str(preds.relative_to(out))))
-                if (exp, ep) not in published:
-                    publish(out, manifest.parent, rows, results)
-                    published.add((exp, ep))
+                metrics = score_checkpoint(dest, files, common, ckpt, gpus, args.lpips)
+                results.append(dict(metrics, experiment=exp, epoch=ep))
+                publish(out, results)
+                clean_temporary(dest, files)
+                published.add((exp, ep))
             except Exception as exc:
                 print(f"FAILED {exp} Ep{ep}: {exc}", file=sys.stderr, flush=True)
                 errors.append((exp, ep))
-        if results and args.watch and not errors:
-            publish(out, manifest.parent, rows, results)
+        if results:
+            print_table(results)
         if errors:
             raise SystemExit(f"Failed jobs: {errors}. Rerun to resume.")
         if args.dry_run or not args.watch:

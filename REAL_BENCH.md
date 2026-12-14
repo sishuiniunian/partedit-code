@@ -4,7 +4,7 @@
 
 ## 给目标机 AI 的任务
 
-在原八卡服务器上保留现有训练、容器和工作区，使用 sishuiniunian/partedit-code 的 real-bench-every4 分支独立检出。查找已上传的 real_bench_pairs 目录、原 FLUX 模型以及所有正式训练套件，排除 smoke、debug 和测试套件。把下方命令中的资源目录、suite、容器镜像、数据路径按实际环境替换。核对八卡空闲情况，不打断其他任务。先 dry-run 汇报模型和轮次，再取一个存在的模型、一个实际第 4 轮权重、8 张照片验证八卡推理和评测。通过后按套件依次在后台全量运行，默认 human_coarse_manifest.jsonl。逐项核实图片数、失败数、指标、对比页路径和漏掉的权重。不要运行 run_all.sh 或 run_continue_20ep.sh。若找不到测试集，请报告缺少的路径。
+在原八卡服务器上保留现有训练、容器和工作区，使用 sishuiniunian/partedit-code 的 real-bench-every4 分支独立检出。查找已上传的 real_bench_pairs 目录、原 FLUX 模型以及所有正式训练套件，排除 smoke、debug 和测试套件。把下方命令中的资源目录、suite、容器镜像、数据路径按实际环境替换。核对八卡空闲情况，不打断其他任务。先 dry-run 汇报模型和轮次，再取一个存在的模型、一个实际第 4 轮权重、8 张照片验证八卡推理和评测。通过后按套件依次在后台全量运行，默认 human_coarse_manifest.jsonl。逐项核实图片数、失败数、指标、汇总表路径和漏掉的权重。不要运行 run_all.sh 或 run_continue_20ep.sh。若找不到测试集，请报告缺少的路径。
 
 ## 在已有容器镜像中运行
 
@@ -34,7 +34,7 @@ python -m partedit.real_bench --resources /data/partedit --suite main_5ep \
   --manifest /data/real_bench_pairs/human_coarse_manifest.jsonl --every 4 --dry-run
 ```
 
-去掉 --dry-run 正式运行。默认选中所有有配置且权重存在的模型，每卡一个分片，依次评估各模型权重。--gpus 2,3 可指定两卡。--epochs 4 8 可指定实际轮次。--watch 300 可每 300 秒扫描新权重，只用于已分配独立推理卡时，不检查显卡是否被训练占用。未指定 --watch 时处理已有权重后退出。失败退出后可重复原命令，按文件名跳过已保存的 PNG。若更换了同名权重，请先移走对应旧的评测子目录。
+去掉 --dry-run 正式运行。默认选中所有有配置且权重存在的模型，每卡一个分片，依次评估各模型权重。--gpus 2,3 可指定两卡。--epochs 4 8 可指定实际轮次。--watch 300 可每 300 秒扫描新权重，只用于已分配独立推理卡时，不检查显卡是否被训练占用。未指定 --watch 时处理已有权重后退出。失败退出后可重复原命令，复用已完成的评分和未完成任务的临时预测。若更换了同名权重，请先移走对应旧的评测子目录。
 
 默认清单为资源目录下 datasets/real_bench_pairs/human_coarse_manifest.jsonl。可用 --manifest 指定其他路径，清单与 pairs/ 同级。当前本地版本有以下四份，选一份即可。
 
@@ -45,6 +45,6 @@ python -m partedit.real_bench --resources /data/partedit --suite main_5ep \
 | human_only_manifest.jsonl | 214 | 全部手绘样本，包含部分未保留样本 |
 | all_manifest.jsonl | 733 | 全部原始配对 |
 
-推理只用原图、粗掩码、含目标色的 prompt。默认校验并评分，精细掩码和参考图只用于校验、评测及展示。--infer-only 不读取参考图和精细掩码。--lpips 需要原本地 LPIPS 资源，默认关闭。参考图是数据集提供的合成改色参考，ΔE00_target 对比参考部件代表色，ΔE00_target_hex 对比目标 HEX。
+推理只用原图、粗掩码和含目标色的 prompt。精细掩码和参考图只用于校验和评分。--lpips 需要原本地 LPIPS 资源，默认关闭。终端 DE00_HEX 对应 deltaE00_target_hex，比较目标 HEX。DE00_ref 对应 deltaE00_target，比较合成参考图的部件代表色。
 
-在资源目录的 outputs/real_bench/<suite>/<清单名>-<样本数>-<摘要>/ 下查看 index.html 和 summary.csv。将该目录整体复制到本地可离线浏览。每个模型有 eval_ep004/preds、metrics/per_case.csv、metrics/summary.json 和日志。小样与全量按样本数隔离。对同一清单使用不同模型筛选条件重新运行会用本次选择重建网页与汇总，已有预测仍保留。
+终端会显示各模型和轮次的表格。在资源目录的 outputs/real_bench/<suite>/<清单名>-<样本数>-<摘要>/ 查看 summary.csv，逐样本明细位于 <模型>/eval_ep004/metrics/per_case.csv。每个权重成功评分且写出汇总表后清理本次生成的临时预测，旧版图片不动。日志和评分状态用于续跑。不同模型筛选条件会按本次选择重建汇总表。新版真实照片入口始终评分，不再使用 --infer-only。
