@@ -4,12 +4,43 @@ from __future__ import annotations
 import numpy as np
 from scipy import ndimage
 from scipy.spatial import cKDTree
-from skimage.color import rgb2lab
 from skimage.metrics import structural_similarity
+import torch
+
+_LAB_LUT: torch.Tensor | None = None
+_RGB2XYZ_T: torch.Tensor | None = None
+_D65_WP: torch.Tensor | None = None
+
+
+def _lab_consts():
+    global _LAB_LUT, _RGB2XYZ_T, _D65_WP
+    if _LAB_LUT is None:
+        c = torch.arange(256, dtype=torch.float64) / 255.0
+        _LAB_LUT = torch.where(c <= 0.04045, c / 12.92, torch.pow((c + 0.055) / 1.055, 2.4)).float()
+        _RGB2XYZ_T = torch.tensor([
+            [0.412453, 0.357580, 0.180423],
+            [0.212671, 0.715160, 0.072169],
+            [0.019334, 0.119193, 0.950227],
+        ], dtype=torch.float32).t().contiguous()
+        _D65_WP = torch.tensor([0.95047, 1.0, 1.08883], dtype=torch.float32)
+    return _LAB_LUT, _RGB2XYZ_T, _D65_WP
 
 
 def lab(rgb):
-    return rgb2lab(rgb.astype(np.float32) / 255.0, illuminant="D65", observer="2")
+    """Exact D65/2deg sRGB->CIELAB via PyTorch LUT (avoids glibc float32 powf/cbrtf slowpath)."""
+    lut, m_t, wp = _lab_consts()
+    arr = np.asarray(rgb)
+    if arr.dtype == np.uint8:
+        lin = lut[torch.from_numpy(np.array(arr, dtype=np.uint8, copy=True)).long()]
+    else:
+        x = torch.from_numpy(np.array(arr, dtype=np.float32, copy=True)) / 255.0
+        lin = torch.where(x <= 0.04045, x / 12.92, torch.pow(((x + 0.055) / 1.055).clamp_min(1e-12), 2.4))
+    xyz = torch.matmul(lin, m_t) / wp
+    f = torch.where(xyz > 0.008856, torch.pow(xyz.clamp_min(1e-12), 1.0 / 3.0), 7.787 * xyz + 16.0 / 116.0)
+    L = 116.0 * f[..., 1] - 16.0
+    a = 500.0 * (f[..., 0] - f[..., 1])
+    b = 200.0 * (f[..., 1] - f[..., 2])
+    return torch.stack([L, a, b], dim=-1).numpy()
 
 
 def delta(a, b):
@@ -125,7 +156,7 @@ def cluster_part_color(
         valid = rgb[mask]
     sampled = (valid[np.random.default_rng(random_seed).choice(len(valid), max_samples, replace=False)]
                if len(valid) > max_samples else valid)
-    lab_vals = rgb2lab(sampled.astype(np.float64) / 255.0, illuminant="D65", observer="2")
+    lab_vals = lab(sampled).astype(np.float64)
     feat = np.empty_like(lab_vals)
     feat[:, 0] = (lab_vals[:, 0] / 100.0) * lightness_weight
     feat[:, 1:] = (lab_vals[:, 1:] + 128.0) / 255.0

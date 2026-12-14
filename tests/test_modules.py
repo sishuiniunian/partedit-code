@@ -13,12 +13,18 @@ import torch.nn as nn
 from partedit import bootstrap_diffsynth
 
 bootstrap_diffsynth()
+from diffsynth.diffusion.base_pipeline import PipelineUnitRunner
 from diffsynth.models.flux_dit import FluxJointTransformerBlock
 from partedit.config import load_exp_config, precolor_image
 from partedit.methods import METHODS, get_method
 from partedit.modules import (
     FluxColorControlNet,
     ImplicitColorTokenAdapter,
+    PartEditControlNetColorUnit,
+    PartEditImplicitColorUnit,
+    PartEditSpatialColorUnit,
+    PartEditSpatialShadingUnit,
+    PartEditSwatchUnit,
     SpatialColorXEmbedder,
     SwatchXEmbedder,
     build_masked_color_image,
@@ -120,6 +126,25 @@ class ModulesTest(unittest.TestCase):
         self.assertEqual(format_paint_anything_prompt("Recolor to <color> #e63946 </color>"), "Recolor to <color> #E63946 </color>")
         src, tgt = sample_anchor_pair(random.Random(7), min_rgb_dist=30.0)
         self.assertGreater(sum((a - b) ** 2 for a, b in zip(src, tgt)), 900.0)
+
+    def test_pipeline_unit_runner_keyword_signatures(self):
+        runner = PipelineUnitRunner()
+        src = Image.new("RGB", (64, 64), (100, 120, 140))
+        msk = Image.new("L", (64, 64), 255)
+        po = {"prompt": "Recolor the part in the masked region to #E63946"}
+        sh = {"height": 64, "width": 64, "flux_fill_image": src, "flux_fill_mask": msk}
+        sh, po, ne = runner(PartEditSpatialColorUnit(strict=True), None, sh, dict(po), {})
+        self.assertIn("spatial_color_vec", po)
+        sh, po, ne = runner(PartEditSpatialShadingUnit(), None, sh, po, ne)
+        self.assertIn("spatial_shading_tokens", sh)
+        sh, po, ne = runner(PartEditImplicitColorUnit(strict=True), None, sh, po, ne)
+        self.assertIn("implicit_color_vec", po)
+        # Swatch & ControlNet units when latents already cached (no VAE needed)
+        sh_pre = dict(sh, swatch_latents=torch.zeros(1, 16, 8, 8), ctrl_color_latents=torch.zeros(1, 16, 8, 8))
+        sh_out, _, _ = runner(PartEditSwatchUnit(strict=True), None, sh_pre, po, {})
+        self.assertIn("swatch_latents", sh_out)
+        sh_out, _, _ = runner(PartEditControlNetColorUnit(strict=True), None, sh_pre, po, {})
+        self.assertIn("ctrl_color_latents", sh_out)
 
     @unittest.skipUnless(Path("/tmp/partedit_ref_tensors.pt").is_file(), "Legacy reference tensors not present")
     def test_numerical_equivalence_against_legacy(self):

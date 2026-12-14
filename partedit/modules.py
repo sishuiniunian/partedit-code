@@ -51,6 +51,17 @@ def hex_to_lab_vec(prompt: str, strict: bool = True) -> Optional[torch.Tensor]:
     return torch.tensor([[float(np.clip(L / 100.0, 0.0, 1.0)), float(np.clip(a / 128.0, -1.0, 1.0)), float(np.clip(b_ch / 128.0, -1.0, 1.0))]], dtype=torch.float32)
 
 
+_SRGB_LUT_F32: Optional[torch.Tensor] = None
+
+
+def _srgb_lut_f32() -> torch.Tensor:
+    global _SRGB_LUT_F32
+    if _SRGB_LUT_F32 is None:
+        c = torch.arange(256, dtype=torch.float64) / 255.0
+        _SRGB_LUT_F32 = torch.where(c <= 0.04045, c / 12.92, torch.pow((c + 0.055) / 1.055, 2.4)).float()
+    return _SRGB_LUT_F32
+
+
 def extract_spatial_shading_tokens(source_image: Image.Image, coarse_mask: Image.Image, width: int, height: int, eps: float = 1e-6) -> torch.Tensor:
     if width <= 0 or height <= 0 or width % 16 != 0 or height % 16 != 0:
         raise ValueError(f"Expected positive multiples of 16, got ({width}, {height})")
@@ -58,13 +69,17 @@ def extract_spatial_shading_tokens(source_image: Image.Image, coarse_mask: Image
     src = src.resize((width, height), resample=Image.LANCZOS) if src.size != (width, height) else src
     msk = coarse_mask.convert("L")
     msk = msk.resize((width, height), resample=Image.LANCZOS) if msk.size != (width, height) else msk
-    lin = _srgb_to_linear(np.asarray(src, dtype=np.float32) / 255.0)
-    L_src = (116.0 * _lab_f(0.2126729 * lin[..., 0] + 0.7151522 * lin[..., 1] + 0.0721750 * lin[..., 2]) - 16.0).astype(np.float32)
-    mask_bin = (np.asarray(msk, dtype=np.float32) / 255.0) >= 0.5
-    L_base = float(np.median(L_src[mask_bin])) if np.any(mask_bin) else 50.0
-    S_t = torch.from_numpy(((L_src - L_base) / 100.0).astype(np.float32))[None, None]
-    M_t = torch.from_numpy(mask_bin.astype(np.float32))[None, None]
-    num, den = F.avg_pool2d(S_t * M_t, 16, 16), F.avg_pool2d(M_t, 16, 16)
+    lin = _srgb_lut_f32()[torch.from_numpy(np.asarray(src, dtype=np.uint8).copy()).long()]
+    y = 0.2126729 * lin[..., 0] + 0.7151522 * lin[..., 1] + 0.0721750 * lin[..., 2]
+    d = 6.0 / 29.0
+    f_y = torch.where(y > d ** 3, torch.pow(y.clamp_min(1e-12), 1.0 / 3.0), y / (3.0 * d ** 2) + 4.0 / 29.0)
+    L_src = (116.0 * f_y - 16.0).float()
+    mask_bin = torch.from_numpy(((np.asarray(msk, dtype=np.float32) / 255.0) >= 0.5).copy())
+    L_base = float(np.median(L_src[mask_bin].numpy())) if bool(mask_bin.any()) else 50.0
+    S_t = ((L_src - L_base) / 100.0)[None, None]
+    M_t = mask_bin.float()[None, None]
+    num = (S_t * M_t).view(1, 1, height // 16, 16, width // 16, 16).mean(dim=(3, 5))
+    den = M_t.view(1, 1, height // 16, 16, width // 16, 16).mean(dim=(3, 5))
     return torch.where(den > 0.0, num / (den + eps), torch.zeros_like(num)).flatten(2).transpose(1, 2).contiguous()
 
 
@@ -117,23 +132,23 @@ class PartEditSpatialColorUnit(PipelineUnit):
     def __init__(self, strict: bool = True):
         super().__init__(take_over=True); self.strict = strict
 
-    def process(self, pipe, sh, po, ne):
-        if isinstance(po, dict) and "spatial_color_vec" not in po:
-            lab = hex_to_lab_vec(po.get("prompt", ""), strict=self.strict)
+    def process(self, pipe, inputs_shared, inputs_posi, inputs_nega):
+        if isinstance(inputs_posi, dict) and "spatial_color_vec" not in inputs_posi:
+            lab = hex_to_lab_vec(inputs_posi.get("prompt", ""), strict=self.strict)
             if lab is not None:
-                po["spatial_color_vec"] = lab
-        return sh, po, ne
+                inputs_posi["spatial_color_vec"] = lab
+        return inputs_shared, inputs_posi, inputs_nega
 
 
 class PartEditSpatialShadingUnit(PipelineUnit):
     def __init__(self):
         super().__init__(take_over=True)
 
-    def process(self, pipe, sh, po, ne):
-        if sh.get("spatial_shading_tokens") is None and sh.get("flux_fill_image") is not None and sh.get("flux_fill_mask") is not None:
-            src, msk = sh["flux_fill_image"], sh["flux_fill_mask"]
-            sh["spatial_shading_tokens"] = extract_spatial_shading_tokens(src, msk, int(sh.get("width") or src.size[0]), int(sh.get("height") or src.size[1]))
-        return sh, po, ne
+    def process(self, pipe, inputs_shared, inputs_posi, inputs_nega):
+        if inputs_shared.get("spatial_shading_tokens") is None and inputs_shared.get("flux_fill_image") is not None and inputs_shared.get("flux_fill_mask") is not None:
+            src, msk = inputs_shared["flux_fill_image"], inputs_shared["flux_fill_mask"]
+            inputs_shared["spatial_shading_tokens"] = extract_spatial_shading_tokens(src, msk, int(inputs_shared.get("width") or src.size[0]), int(inputs_shared.get("height") or src.size[1]))
+        return inputs_shared, inputs_posi, inputs_nega
 
 
 class ImplicitColorTokenAdapter(nn.Module):
@@ -153,12 +168,12 @@ class PartEditImplicitColorUnit(PipelineUnit):
     def __init__(self, strict: bool = True):
         super().__init__(take_over=True); self.strict = strict
 
-    def process(self, pipe, sh, po, ne):
-        if isinstance(po, dict) and "implicit_color_vec" not in po:
-            lab = hex_to_lab_vec(po.get("prompt", ""), strict=self.strict)
+    def process(self, pipe, inputs_shared, inputs_posi, inputs_nega):
+        if isinstance(inputs_posi, dict) and "implicit_color_vec" not in inputs_posi:
+            lab = hex_to_lab_vec(inputs_posi.get("prompt", ""), strict=self.strict)
             if lab is not None:
-                po["implicit_color_vec"] = lab
-        return sh, po, ne
+                inputs_posi["implicit_color_vec"] = lab
+        return inputs_shared, inputs_posi, inputs_nega
 
 
 def build_swatch_image(prompt: str, width: int, height: int, strict: bool = True) -> Image.Image:
@@ -182,18 +197,18 @@ class PartEditSwatchUnit(PipelineUnit):
     def __init__(self, strict: bool = True):
         super().__init__(take_over=True); self.strict = strict
 
-    def process(self, pipe, sh, po, ne):
-        if sh.get("swatch_latents") is not None:
-            return sh, po, ne
-        h, w = sh.get("height"), sh.get("width")
-        if (not h or not w) and sh.get("flux_fill_image") is not None:
-            w, h = sh["flux_fill_image"].size
+    def process(self, pipe, inputs_shared, inputs_posi, inputs_nega):
+        if inputs_shared.get("swatch_latents") is not None:
+            return inputs_shared, inputs_posi, inputs_nega
+        h, w = inputs_shared.get("height"), inputs_shared.get("width")
+        if (not h or not w) and inputs_shared.get("flux_fill_image") is not None:
+            w, h = inputs_shared["flux_fill_image"].size
         if h and w:
             pipe.load_models_to_device(("vae_encoder",))
-            t = pipe.preprocess_image(build_swatch_image(po.get("prompt", "") if isinstance(po, dict) else "", int(w), int(h), self.strict)).to(pipe.device, pipe.torch_dtype)
+            t = pipe.preprocess_image(build_swatch_image(inputs_posi.get("prompt", "") if isinstance(inputs_posi, dict) else "", int(w), int(h), self.strict)).to(pipe.device, pipe.torch_dtype)
             with torch.no_grad():
-                sh["swatch_latents"] = pipe.vae_encoder(t, tiled=bool(sh.get("tiled", False)), tile_size=int(sh.get("tile_size", 128)), tile_stride=int(sh.get("tile_stride", 64)))
-        return sh, po, ne
+                inputs_shared["swatch_latents"] = pipe.vae_encoder(t, tiled=bool(inputs_shared.get("tiled", False)), tile_size=int(inputs_shared.get("tile_size", 128)), tile_stride=int(inputs_shared.get("tile_stride", 64)))
+        return inputs_shared, inputs_posi, inputs_nega
 
 
 def build_masked_color_image(prompt: str, coarse_mask: Image.Image, width: int, height: int, strict: bool = True) -> Image.Image:
@@ -209,18 +224,18 @@ class PartEditControlNetColorUnit(PipelineUnit):
     def __init__(self, strict: bool = True):
         super().__init__(take_over=True); self.strict = strict
 
-    def process(self, pipe, sh, po, ne):
-        if sh.get("ctrl_color_latents") is not None or sh.get("flux_fill_mask") is None:
-            return sh, po, ne
-        msk = sh["flux_fill_mask"]
-        h, w = sh.get("height"), sh.get("width")
+    def process(self, pipe, inputs_shared, inputs_posi, inputs_nega):
+        if inputs_shared.get("ctrl_color_latents") is not None or inputs_shared.get("flux_fill_mask") is None:
+            return inputs_shared, inputs_posi, inputs_nega
+        msk = inputs_shared["flux_fill_mask"]
+        h, w = inputs_shared.get("height"), inputs_shared.get("width")
         if not h or not w:
-            w, h = sh["flux_fill_image"].size if sh.get("flux_fill_image") else msk.size
+            w, h = inputs_shared["flux_fill_image"].size if inputs_shared.get("flux_fill_image") else msk.size
         pipe.load_models_to_device(("vae_encoder",))
-        t = pipe.preprocess_image(build_masked_color_image(po.get("prompt", "") if isinstance(po, dict) else "", msk, int(w), int(h), self.strict)).to(pipe.device, pipe.torch_dtype)
+        t = pipe.preprocess_image(build_masked_color_image(inputs_posi.get("prompt", "") if isinstance(inputs_posi, dict) else "", msk, int(w), int(h), self.strict)).to(pipe.device, pipe.torch_dtype)
         with torch.no_grad():
-            sh["ctrl_color_latents"] = pipe.vae_encoder(t, tiled=bool(sh.get("tiled", False)), tile_size=int(sh.get("tile_size", 128)), tile_stride=int(sh.get("tile_stride", 64)))
-        return sh, po, ne
+            inputs_shared["ctrl_color_latents"] = pipe.vae_encoder(t, tiled=bool(inputs_shared.get("tiled", False)), tile_size=int(inputs_shared.get("tile_size", 128)), tile_stride=int(inputs_shared.get("tile_stride", 64)))
+        return inputs_shared, inputs_posi, inputs_nega
 
 
 class _PrecomputedControlNet:

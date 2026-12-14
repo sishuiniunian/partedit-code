@@ -302,6 +302,7 @@ def main() -> None:
     ap.add_argument("--limit", type=int, default=int(os.environ["LIMIT"]) if os.environ.get("LIMIT") else None)
     ap.add_argument("--workers", type=int, default=int(os.environ.get("EVAL_WORKERS", "8")))
     ap.add_argument("--no-lpips", action="store_true")
+    ap.add_argument("--manifest", type=Path, help="External JSONL with paths relative to its parent")
     args = ap.parse_args()
 
     paths = resource_paths(args.resources)
@@ -334,7 +335,10 @@ def main() -> None:
     set_log_file(exp_dir / "logs" / log_name)
     stage = f"{cfg['experiment']} | eval:{args.eval_tag}" if args.eval_tag else f"{cfg['experiment']} | eval"
 
-    rows = load_records(ds_root / "manifests/test.jsonl", ds_root, "eval", limit=limit)
+    manifest = args.manifest or ds_root / "manifests/test.jsonl"
+    if args.manifest:
+        ds_root = manifest.resolve().parent
+    rows = load_records(manifest, ds_root, "eval", limit=limit)
     log(stage, f"START scoring {len(rows)} predictions from {pred_dir}")
     t0 = time.monotonic()
 
@@ -370,7 +374,8 @@ def main() -> None:
         w.writerows(results)
     summary = summarize(results)
     atomic_write_json(out_dir / "summary.json", summary)
-    write_suite_summary(suite_dir)
+    if not args.manifest:
+        write_suite_summary(suite_dir)
     log_keys = PROTOCOL + ["deltaE00_reference", "deltaE00_target_hex"]
     main_str = " | ".join(f"{k}={summary[k]:.4f}" for k in log_keys if summary.get(k) is not None)
     log(stage, f"DONE ({summary['cases']} cases in {time.monotonic() - t0:.1f}s) | {main_str}")

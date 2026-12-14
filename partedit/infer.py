@@ -69,6 +69,7 @@ def main() -> None:
     ap.add_argument("--suite", default=os.environ.get("SUITE", "main_5ep"))
     ap.add_argument("--resources", default=os.environ.get("PART_EDIT_RESOURCES", "/resources"))
     ap.add_argument("--limit", type=int, default=int(os.environ["LIMIT"]) if os.environ.get("LIMIT") else None)
+    ap.add_argument("--manifest", type=Path, help="External JSONL with paths relative to its parent")
     args = ap.parse_args()
     shard_idx, num_shards = [int(x) for x in args.shard.split("/")]
     if num_shards < 1 or not (0 <= shard_idx < num_shards): raise ValueError(f"Invalid --shard {args.shard!r}")
@@ -84,7 +85,10 @@ def main() -> None:
     stage = f"{cfg['experiment']} | infer:{args.eval_tag}" if args.eval_tag else f"{cfg['experiment']} | infer"
     if torch.cuda.is_available() and icfg.get("memory_budget_gib"):
         torch.cuda.set_per_process_memory_fraction(min(0.94, float(icfg["memory_budget_gib"]) * 1024**3 / torch.cuda.get_device_properties(0).total_memory))
-    rows = load_records(ds_root / "manifests/test.jsonl", ds_root, "infer", limit=limit)[shard_idx::num_shards]
+    manifest = args.manifest or ds_root / "manifests/test.jsonl"
+    if args.manifest:
+        ds_root = manifest.resolve().parent
+    rows = load_records(manifest, ds_root, "infer", limit=limit)[shard_idx::num_shards]
     if not rows: log(stage, f"shard {shard_idx + 1}/{num_shards}: 0 images assigned, exiting"); return
     pending = [r for r in rows if not (preds_dir / f"{r['sample_id']}.png").is_file()]
     if not pending: log(stage, f"shard {shard_idx + 1}/{num_shards}: all {len(rows)} images already exist, SKIP"); return
