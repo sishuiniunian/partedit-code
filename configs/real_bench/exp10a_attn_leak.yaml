@@ -1,0 +1,6 @@
+# Inference only. Spatial penalties are training-only.
+experiment: exp10a_attn_leak
+method: implicit_color_token
+implicit_color_token:
+  num_tokens: 4
+  hidden_dim: 256

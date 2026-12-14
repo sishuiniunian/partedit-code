@@ -346,10 +346,16 @@ def main() -> None:
     ngpu = torch.cuda.device_count() if torch.cuda.is_available() else 0
     n_workers = min(max(1, args.workers), len(rows))
     results = []
+
+    def record_scored(i):
+        if args.manifest and (i == 1 or i % 10 == 0 or i == len(rows)):
+            atomic_write_json(eval_root / "scored.json", {"count": i})
+
     if n_workers == 1:
         _init_worker(None, not args.no_lpips, ds_root, pred_dir)
         for i, row in enumerate(rows, 1):
             results.append(_eval_one(row))
+            record_scored(i)
             if i % 100 == 0 or i == len(rows):
                 log(stage, f"{i}/{len(rows)} scored ({time.monotonic() - t0:.1f}s)")
     else:
@@ -363,6 +369,7 @@ def main() -> None:
         with ctx.Pool(n_workers, initializer=_init_worker, initargs=(gpu_q, not args.no_lpips, str(ds_root), str(pred_dir))) as pool:
             for i, m in enumerate(pool.imap(_eval_one, rows, chunksize=4), 1):
                 results.append(m)
+                record_scored(i)
                 if i % 100 == 0 or i == len(rows):
                     pct = 100.0 * i / len(rows)
                     log(stage, f"{i}/{len(rows)} ({pct:.1f}%) scored in {time.monotonic() - t0:.1f}s")

@@ -48,3 +48,26 @@ python -m partedit.real_bench --resources /data/partedit --suite main_5ep \
 推理只用原图、粗掩码和含目标色的 prompt。精细掩码和参考图只用于校验和评分。--lpips 需要原本地 LPIPS 资源，默认关闭。终端 DE00_HEX 对应 deltaE00_target_hex，比较目标 HEX。DE00_ref 对应 deltaE00_target，比较合成参考图的部件代表色。
 
 终端会显示各模型和轮次的表格。在资源目录的 outputs/real_bench/<suite>/<清单名>-<样本数>-<摘要>/ 查看 summary.csv，逐样本明细位于 <模型>/eval_ep004/metrics/per_case.csv。每个权重成功评分且写出汇总表后清理本次生成的临时预测，旧版图片不动。日志和评分状态用于续跑。不同模型筛选条件会按本次选择重建汇总表。新版真实照片入口始终评分，不再使用 --infer-only。
+
+## 盘点、检查与进度
+
+先用以下命令列出资源目录中各套件的实际轮次。请排除测试套件，对每个正式套件分别做预检、小样和全量。原八组之外，configs/real_bench 下还提供 exp09、09a、09b、10a、10b、10c 的推理配置。空间训练损失不会在推理时挂载。
+
+```bash
+python -m partedit.real_bench --resources /resources --inventory
+# 容器环境可在上方 opts 和 cmd 定义后执行
+docker run --rm "${opts[@]}" "$IMAGE" "${cmd[@]}" --inventory
+```
+
+--dry-run 会读取所有入选权重并比对当前模型预期的参数名和张量形状，记录 SHA-256、LoRA 对数、附加模块张量数和权重路径。exp02 另校验 DiT、CLIP、T5 文件校验和。若有 resolved_config.json，会核对方法和实验名。相同结构的权重若首次使用前被错误改名且没有可信记录，仅凭形状和首次计算的摘要无法证明来源。没有配置或权重的实验会提示跳过，检查失败的权重不会用于推理。其他有效任务继续，最后以非零状态报告失败项。
+
+正式运行时在控制台及各实验 logs/infer_*_shard*.log 查看 LOAD OK 或 LOAD FAILED。使用热加载时核对已挂载的 LoRA A、B 对数。融合加载时没有挂载计数。已评分的任务显示 cached，无需重新加载模型。
+
+每套评测的输出根目录含 progress.log 和 progress.json。进入启动时打印的输出目录后运行以下命令。
+
+```bash
+tail -f progress.log
+cat progress.json
+```
+
+默认每 30 秒和阶段切换时汇报，可用 --log-interval 60 修改。images 为当前权重的已生成数，scored 为评分数，jobs OK 含缓存复用，failed 为失败权重数。stage left 是当前阶段预计剩余时间，batch left 和 finish 是本次扫描的单套件预计剩余时间及结束时间（服务器时区）。首次出图前显示 pending，先按已生成的新图片速度粗估，之后用已完成的整轮任务耗时估计后续权重。首轮预测可能受加载开销和未计入的评分时间影响。监控模式不包含未来尚未发现的权重。

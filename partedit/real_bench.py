@@ -14,6 +14,8 @@ import sys
 import time
 
 from PIL import Image
+from partedit.bench_progress import Progress
+from partedit.bench_weights import check_checkpoint, config_name
 from partedit import configure_models, resource_paths
 from partedit.log import atomic_write_json
 from partedit.config import CONFIG_DIR, load_exp_config, load_records, resolve_under
@@ -26,14 +28,15 @@ def discover(folder, every, epochs=None, experiments=None):
     for exp in sorted(folder.glob("exp*")):
         if not exp.is_dir() or (experiments and exp.name not in experiments):
             continue
-        if not (CONFIG_DIR / (exp.name + ".yaml")).is_file():
+        if not (CONFIG_DIR / (config_name(exp.name) + ".yaml")).is_file():
             print("No config, skipped:", exp.name)
             continue
-        bundle = load_exp_config(exp.name)["method"] == "text_lora"
+        bundle = load_exp_config(config_name(exp.name))["method"] == "text_lora"
         found = []
         for path in (exp / "lora").glob("epoch-*"):
             match = re.fullmatch(r"epoch-(\d+)" + ("" if bundle else r"\.safetensors"), path.name)
-            if not match or not (path / "manifest.json" if bundle else path).is_file():
+            if not match:
+                print("Unexpected checkpoint format:", path)
                 continue
             ep = int(match[1]) + 1
             found.append(ep)
@@ -75,7 +78,18 @@ def worker_env(gpus):
     return env
 
 
-def launch(common, ckpt, gpus, count):
+def inventory(outputs):
+    print("Suite / model | exported epochs (1-based) | path")
+    for folder in sorted(outputs.glob("*/exp*/lora")):
+        epochs = []
+        for path in folder.glob("epoch-*"):
+            match = re.fullmatch(r"epoch-(\d+)(?:\.safetensors)?", path.name)
+            if match:
+                epochs.append(int(match[1])+1)
+        print(folder.parent.relative_to(outputs), sorted(epochs), folder, sep=" | ")
+
+
+def launch(common, ckpt, gpus, count, progress=None):
     procs = []
     try:
         n = min(count, len(gpus))
@@ -83,6 +97,11 @@ def launch(common, ckpt, gpus, count):
             cmd = [sys.executable, "-m", "partedit.infer", *common, "--ckpt", str(ckpt),
                    "--shard", f"{i}/{n}"]
             procs.append(subprocess.Popen(cmd, env=worker_env([gpu])))
+        if progress:
+            progress.report("inference", force=True)
+            while any(p.poll() is None for p in procs):
+                time.sleep(1)
+                progress.report("inference")
         failures = [i for i, p in enumerate(procs) if p.wait()]
         if failures:
             raise RuntimeError(f"Failed shards {failures} for {ckpt}")
@@ -123,27 +142,46 @@ def print_table(results):
                         for i, (v, n) in enumerate(zip(row, widths))), flush=True)
 
 
-def score_checkpoint(dest, files, common, ckpt, gpus, lpips):
+def cached(dest, count, lpips):
+    summary = dest / "metrics/summary.json"
+    if not summary.is_file() or not (dest / "metrics/per_case.csv").is_file():
+        return False
+    metrics = json.loads(summary.read_text())
+    return metrics.get("cases") == count and (not lpips or metrics.get("LPIPS_non_target") is not None)
+
+
+def score_checkpoint(dest, files, common, ckpt, gpus, lpips, progress=None):
     summary = dest / "metrics/summary.json"
     details = dest / "metrics/per_case.csv"
     marker = dest / ".temporary_predictions"
-    metrics = json.loads(summary.read_text()) if summary.is_file() else {}
-    if (metrics.get("cases") != len(files) or not details.is_file()
-            or (lpips and metrics.get("LPIPS_non_target") is None)):
+    if not cached(dest, len(files), lpips):
         # Never mark a prediction directory from an earlier version for cleanup.
         if not (dest / "preds").exists():
             marker.touch()
         if not all(p.is_file() for p in files):
-            launch(common, ckpt, gpus, len(files))
+            launch(common, ckpt, gpus, len(files), progress)
         if not all(p.is_file() for p in files):
             raise RuntimeError(f"Incomplete predictions in {dest}")
-        subprocess.run([sys.executable, "-m", "partedit.evaluate", *common,
-                        "--workers", str(len(gpus)), *([] if lpips else ["--no-lpips"])],
-                       env=worker_env(gpus), check=True)
+        command = [sys.executable, "-m", "partedit.evaluate", *common,
+                   "--workers", str(len(gpus)), *([] if lpips else ["--no-lpips"])]
+        if progress:
+            (dest / "scored.json").unlink(missing_ok=True)
+            progress.report("scoring", force=True)
+        with subprocess.Popen(command, env=worker_env(gpus)) as worker:
+            try:
+                while worker.poll() is None:
+                    time.sleep(1)
+                    if progress:
+                        progress.report("scoring")
+                if worker.returncode:
+                    raise subprocess.CalledProcessError(worker.returncode, command)
+            finally:
+                if worker.poll() is None:
+                    worker.terminate()
         metrics = json.loads(summary.read_text())
         if metrics.get("cases") != len(files) or not details.is_file():
             raise RuntimeError(f"Incomplete evaluation in {dest}")
-    return metrics
+    return json.loads(summary.read_text())
 
 
 def clean_temporary(dest, files):
@@ -167,7 +205,14 @@ def main():
     ap.add_argument("--watch", type=int, default=0, metavar="SECONDS")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--lpips", action="store_true")
+    ap.add_argument("--inventory", action="store_true", help="List exported epochs across all suites, then exit")
+    ap.add_argument("--log-interval", type=int, default=30, help="Aggregate heartbeat in seconds")
     args = ap.parse_args()
+    if args.log_interval <= 0:
+        ap.error("Use a positive log interval")
+    if args.inventory:
+        inventory(resource_paths(args.resources)["outputs"])
+        return
     gpus = [s.strip() for s in args.gpus.split(",")]
     if not all(gpus) or len(set(gpus)) != len(gpus):
         ap.error("Invalid GPU list")
@@ -203,35 +248,60 @@ def main():
         if not jobs and (args.dry_run or not args.watch):
             raise SystemExit("No matching checkpoints. Check --suite, --epochs and --exps")
         results, errors = [], []
-        for exp, ep, ckpt in jobs:
-            print(f"{exp} Ep{ep} <- {ckpt}", flush=True)
-            if args.dry_run:
-                continue
+        progress = None if args.dry_run else Progress(out, args.log_interval, len(jobs))
+        emit = progress.msg if progress else lambda text: print(text, flush=True)
+        emit(f"CHECK suite={args.suite} jobs={len(jobs)} samples={len(rows)} GPUs={gpus} manifest={manifest}")
+        queue = []
+        for index, (exp, ep, ckpt) in enumerate(jobs, 1):
             tag = f"ep{ep:03d}"
             dest = out / exp / f"eval_{tag}"
-            preds = dest / "preds"
-            common = ["--resources", str(paths["root"]), "--suite", suite, "--exp", exp,
+            try:
+                audit = check_checkpoint(exp, ckpt)
+                stat = (ckpt / "manifest.json" if ckpt.is_dir() else ckpt).stat()
+                info = dict(path=str(ckpt), mtime_ns=stat.st_mtime_ns, size=stat.st_size)
+                stamp = dest / "checkpoint.json"
+                if stamp.exists():
+                    old = json.loads(stamp.read_text())
+                    if (old.get("sha256") != audit["sha256"] if "sha256" in old else old != info):
+                        raise ValueError(f"Checkpoint replaced. Move old results aside: {dest}")
+                info.update(audit)
+                reuse = cached(dest, len(rows), args.lpips)
+                emit(f"CHECK OK [{index}/{len(jobs)}] {exp} Ep{ep} {ckpt} {audit} cached={reuse}")
+                queue.append((exp, ep, ckpt, tag, dest, info, reuse))
+            except Exception as exc:
+                emit(f"CHECK FAILED {exp} Ep{ep} {ckpt}: {exc!r}")
+                errors.append((exp, ep))
+        if progress:
+            progress.failures = len(errors)
+        remaining = sum(not job[-1] for job in queue)
+        for index, (exp, ep, ckpt, tag, dest, info, reuse) in enumerate(queue, 1+len(errors)):
+            if args.dry_run:
+                continue
+            files = [dest / "preds" / (r["sample_id"]+".png") for r in rows]
+            remaining -= int(not reuse)
+            progress.begin(index, exp, ep, files, remaining)
+            common = ["--resources", str(paths["root"]), "--suite", suite, "--exp", config_name(exp),
                       "--eval-tag", tag, "--manifest", str(manifest), "--limit", str(len(rows))]
             try:
                 dest.mkdir(parents=True, exist_ok=True)
-                stamp = dest / "checkpoint.json"
                 stat = (ckpt / "manifest.json" if ckpt.is_dir() else ckpt).stat()
-                info = dict(path=str(ckpt), mtime_ns=stat.st_mtime_ns, size=stat.st_size)
-                if stamp.exists() and json.loads(stamp.read_text()) != info:
-                    raise ValueError(f"Checkpoint replaced. Move old results aside: {dest}")
-                if not stamp.exists():
-                    atomic_write_json(stamp, info)
-                files = [preds / (r["sample_id"]+".png") for r in rows]
-                metrics = score_checkpoint(dest, files, common, ckpt, gpus, args.lpips)
+                if (stat.st_mtime_ns, stat.st_size) != (info["mtime_ns"], info["size"]):
+                    raise RuntimeError(f"Checkpoint changed after preflight: {ckpt}")
+                atomic_write_json(dest / "checkpoint.json", info)
+                metrics = score_checkpoint(dest, files, common, ckpt, gpus, args.lpips, progress)
                 results.append(dict(metrics, experiment=exp, epoch=ep))
                 publish(out, results)
                 clean_temporary(dest, files)
                 published.add((exp, ep))
+                progress.report("cached" if reuse else "done", force=True)
             except Exception as exc:
-                print(f"FAILED {exp} Ep{ep}: {exc}", file=sys.stderr, flush=True)
+                progress.report("failed", force=True)
+                emit(f"FAILED {exp} Ep{ep}: {exc!r} | see {dest.parent / 'logs'}")
                 errors.append((exp, ep))
         if results:
             print_table(results)
+        emit(f"END checked={len(queue)} completed={len(results)} failed={errors}" +
+             (f" table={out / 'summary.csv'}" if results else ""))
         if errors:
             raise SystemExit(f"Failed jobs: {errors}. Rerun to resume.")
         if args.dry_run or not args.watch:

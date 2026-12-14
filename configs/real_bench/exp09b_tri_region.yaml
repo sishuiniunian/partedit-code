@@ -1,0 +1,6 @@
+# Inference only. Spatial penalties are training-only.
+experiment: exp09b_tri_region
+method: implicit_color_token
+implicit_color_token:
+  num_tokens: 4
+  hidden_dim: 256

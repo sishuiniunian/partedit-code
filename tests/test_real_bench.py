@@ -61,3 +61,22 @@ class RealBench(unittest.TestCase):
             self.assertNotIn("preds", (out / "summary.csv").read_text())
             with patch("partedit.real_bench.launch", side_effect=AssertionError):
                 self.assertEqual(score_checkpoint(out, [new], [], None, ["0"], False)["iou"], 0.72)
+
+    def test_estimates_do_not_use_cached_predictions(self):
+        from partedit.bench_progress import estimate
+        self.assertEqual(estimate(0, 150, 80, 2, [], "inference"), (None, None))
+        self.assertEqual(estimate(10, 40, 20, 2, [90, 110], "inference"), (60, 260))
+        self.assertEqual(estimate(10, 40, 20, 2, [], "inference"), (60, 220))
+
+    def test_bad_weights_never_reach_gpu(self):
+        from partedit.bench_weights import check_checkpoint, expected_shapes
+        import torch
+        from safetensors.torch import save_file
+        with tempfile.TemporaryDirectory() as work:
+            p = Path(work) / "lora/epoch-3.safetensors"
+            p.parent.mkdir()
+            save_file({"x_embedder.color_mlp.0.weight": torch.ones(128, 4)}, p)
+            with self.assertRaisesRegex(ValueError, "Weight mismatch"):
+                check_checkpoint("exp07_sca_v1", p)
+        self.assertEqual(expected_shapes("exp08_sca_v2")["x_embedder.color_mlp.0.weight"], (128, 4))
+        self.assertEqual(expected_shapes("exp10b_attn_leak_dice"), expected_shapes("exp04_color_token"))

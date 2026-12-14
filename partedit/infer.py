@@ -98,7 +98,31 @@ def main() -> None:
     if not ckpt_path.exists():
         raise FileNotFoundError(f"Checkpoint not found: {ckpt_path}")
     log(stage, f"shard {shard_idx + 1}/{num_shards}: loading GPU-resident pipeline from {ckpt_path.name} ({len(pending)}/{len(rows)} pending)...")
-    pipe = _load_infer_pipe(cfg, method, ckpt_path, model_root)
+    load_start = time.monotonic()
+    gpu = os.getenv("CUDA_VISIBLE_DEVICES", "default")
+    log(stage, f"LOAD GPU={gpu} shard={args.shard} method={cfg['method']} checkpoint={ckpt_path}")
+    try:
+        pipe = _load_infer_pipe(cfg, method, ckpt_path, model_root)
+        detail = ""
+        audit = eval_root / "checkpoint.json"
+        if args.manifest and audit.is_file():
+            spec = json.loads(audit.read_text())
+            if "lora_pairs" in spec:
+                if Path(spec["path"]).resolve() != ckpt_path.resolve() or spec["method"] != cfg["method"]:
+                    raise RuntimeError("Worker checkpoint or method differs from preflight")
+                if getattr(pipe.dit, "vram_management_enabled", False):
+                    attached = sum(len(getattr(m, "lora_A_weights", [])) for m in pipe.dit.modules())
+                    attached_b = sum(len(getattr(m, "lora_B_weights", [])) for m in pipe.dit.modules())
+                    if attached != spec["lora_pairs"] or attached_b != attached:
+                        raise RuntimeError(f"LoRA attachment mismatch A={attached} B={attached_b}, expected {spec['lora_pairs']}")
+                    detail = f"attached={attached} LoRA pairs"
+                else:
+                    detail = "fused LoRA (no hot-load counter)"
+                detail += f" sha256={spec['sha256'][:12]}"
+        log(stage, f"LOAD OK GPU={gpu} shard={args.shard} {detail} in {time.monotonic()-load_start:.1f}s | {gpu_mem_str(0)}")
+    except Exception as exc:
+        log(stage, f"LOAD FAILED GPU={gpu} {ckpt_path}: {exc!r}")
+        raise
     if torch.cuda.is_available():
         torch.cuda.reset_peak_memory_stats()
 
