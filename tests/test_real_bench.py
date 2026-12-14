@@ -80,3 +80,49 @@ class RealBench(unittest.TestCase):
                 check_checkpoint("exp07_sca_v1", p)
         self.assertEqual(expected_shapes("exp08_sca_v2")["x_embedder.color_mlp.0.weight"], (128, 4))
         self.assertEqual(expected_shapes("exp10b_attn_leak_dice"), expected_shapes("exp04_color_token"))
+
+    def test_visible_card_selection(self):
+        from partedit.real_bench import select_gpus
+        for count in (2, 4, 8):
+            self.assertEqual(select_gpus(count, None), list(map(str, range(count))))
+            self.assertEqual(select_gpus(8, None, count), list(map(str, range(count))))
+        self.assertEqual(select_gpus(4, "6,7,2,3", 2), ["6", "7"])
+        self.assertEqual(select_gpus(4, "6,7,2,3", ids="7,3"), ["7", "3"])
+        self.assertEqual(select_gpus(2, "GPU-ab,GPU-cd"), ["GPU-ab", "GPU-cd"])
+        self.assertEqual(select_gpus(0, None, 4, dry_run=True), list("0123"))
+        for args in [(4, None, 8), (0, None), (2, "6,7", None, "0,1"),
+                     (4, None, None, "0,0"), (4, None, 0)]:
+            with self.assertRaises(ValueError):
+                select_gpus(*args)
+
+    @patch("partedit.real_bench.subprocess.Popen")
+    def test_resume_with_changed_gpu_count(self, popen):
+        import json
+        from partedit.real_bench import score_checkpoint
+
+        def simulate(common, ckpt, gpus, count, progress):
+            ids = json.loads(Path(common[common.index("--pending-ids")+1]).read_text())
+            self.assertEqual(len(ids), count)
+            self.assertEqual(ids, [str(i) for i in range(186) if i % old])
+            shards = [ids[i::new] for i in range(new)]
+            self.assertLessEqual(max(map(len, shards)) - min(map(len, shards)), 1)
+            for pending in shards:
+                for sid in pending:
+                    with (dest / "preds" / (sid+".png")).open("x"):
+                        pass
+            (dest / "metrics").mkdir()
+            (dest / "metrics/per_case.csv").touch()
+            (dest / "metrics/summary.json").write_text('{"cases":186}')
+
+        worker = popen.return_value.__enter__.return_value
+        worker.poll.return_value = worker.returncode = 0
+        for old, new in ((8, 4), (4, 2), (2, 8)):
+            with tempfile.TemporaryDirectory() as work, patch("partedit.real_bench.launch", simulate):
+                dest = Path(work)
+                (dest / "preds").mkdir()
+                files = [dest / "preds" / f"{i}.png" for i in range(186)]
+                for path in files[::old]:
+                    path.touch()
+                score_checkpoint(dest, files, [], None, list(map(str, range(new))), False)
+                self.assertTrue(all(p.exists() for p in files))
+                self.assertFalse((dest / "pending_ids.json").exists())

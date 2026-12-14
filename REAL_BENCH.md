@@ -2,13 +2,27 @@
 
 使用已训练好的权重，沿用原有八种方法的推理流程。不会启动训练或下载模型。先找到旧任务挂载的资源根目录，其中应有 `models/` 和 `outputs/<suite>/exp*/lora/`。每个 suite 独立运行，跳过没有对应配置或没有指定轮次的模型并在日志提示。默认每 4 轮评一次，实际 Ep4、8、12、16、20 对应文件名 epoch-3、7、11、15、19。exp02 使用同名目录。仅有 final 权重时无法推断实际轮次。
 
+## 启动时选择 2、4、8 卡
+
+不传卡数时默认使用当前环境全部可见的 CUDA 设备。只分配 4 卡的容器无需传参。可见不代表空闲，共享服务器请按分配情况指定设备。下表参数追加在 `python -m partedit.real_bench` 命令后。每次启动只选一种方式。
+
+| 本次分配 | 参数 |
+|---|---|
+| 全部可见卡 | 不加参数 |
+| 前 2、4、8 张可见卡 | `--ngpu 2`、`--ngpu 4`、`--ngpu 8` 三选一 |
+| 指定卡号 | 例如 `--gpus 2,3,6,7` |
+
+如果启动环境有 `CUDA_VISIBLE_DEVICES=2,3,6,7`，默认使用这四张，`--ngpu 2` 使用 2、3。显式卡号也按该列表的原始编号填写。只看到 4 张时若请求 8 张，会在正式推理前报错。无 GPU 的机器仍可用 --dry-run 做文件检查，此时不验证硬件。
+
+切换卡数时等上一进程退出，再用相同的套件、清单、权重、资源路径和样本限制重启，只改 GPU 参数。已评分的任务直接复用，未完成的任务按剩余图片重新均分。运行中不会自动增减 GPU。原训练入口不受影响。
+
 ## 给目标机 AI 的任务
 
-在原八卡服务器上保留现有训练、容器和工作区，使用 sishuiniunian/partedit-code 的 real-bench-every4 分支独立检出。查找已上传的 real_bench_pairs 目录、原 FLUX 模型以及所有正式训练套件，排除 smoke、debug 和测试套件。把下方命令中的资源目录、suite、容器镜像、数据路径按实际环境替换。核对八卡空闲情况，不打断其他任务。先 dry-run 汇报模型和轮次，再取一个存在的模型、一个实际第 4 轮权重、8 张照片验证八卡推理和评测。通过后按套件依次在后台全量运行，默认 human_coarse_manifest.jsonl。逐项核实图片数、失败数、指标、汇总表路径和漏掉的权重。不要运行 run_all.sh 或 run_continue_20ep.sh。若找不到测试集，请报告缺少的路径。
+在原服务器上保留现有训练、容器和工作区，使用 sishuiniunian/partedit-code 的 real-bench-every4 分支独立检出。查找已上传的 real_bench_pairs 目录、原 FLUX 模型以及所有正式训练套件，排除 smoke、debug 和测试套件。把下方命令中的资源目录、suite、容器镜像、数据路径按实际环境替换。核对本次分配的显卡及其空闲情况，不打断其他任务。先 dry-run 汇报模型和轮次，再取一个存在的模型、一个实际第 4 轮权重、8 张照片验证当前卡数的推理和评测。通过后按套件依次在后台全量运行，默认 human_coarse_manifest.jsonl。逐项核实图片数、失败数、指标、汇总表路径和漏掉的权重。不要运行 run_all.sh 或 run_continue_20ep.sh。若找不到测试集，请报告缺少的路径。
 
 ## 在已有容器镜像中运行
 
-在宿主机的新目录下执行。用挂载覆盖镜像中的旧代码，不需要重建镜像。GPU 编号按容器内可见顺序设置。
+在宿主机的新目录下执行。下例假设所有显卡均已分配给当前任务。若只想用前四张可见卡，可在定义 cmd 后执行 `cmd+=(--ngpu 4)`。用挂载覆盖镜像中的旧代码，不需要重建镜像。GPU 编号按容器内可见顺序设置。
 
 ```bash
 git clone --branch real-bench-every4 --single-branch https://github.com/sishuiniunian/partedit-code.git partedit-real-eval
@@ -18,7 +32,7 @@ D=/data/real_bench_pairs
 S=main_5ep
 IMAGE=partedit:v2
 opts=(--gpus all --shm-size 32g --ipc host -v "$PWD:/workspace/partedit:ro" -v "$R:/resources" -v "$D:/bench:ro" -w /workspace/partedit)
-cmd=(python -m partedit.real_bench --resources /resources --suite "$S" --manifest /bench/human_coarse_manifest.jsonl --every 4 --gpus 0,1,2,3,4,5,6,7)
+cmd=(python -m partedit.real_bench --resources /resources --suite "$S" --manifest /bench/human_coarse_manifest.jsonl --every 4)
 docker run --rm "${opts[@]}" "$IMAGE" "${cmd[@]}" --dry-run
 # 按 dry-run 结果替换模型名及轮次
 docker run --rm "${opts[@]}" "$IMAGE" "${cmd[@]}" --exps exp04_color_token --epochs 4 --limit 8

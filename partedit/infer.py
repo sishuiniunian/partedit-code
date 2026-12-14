@@ -70,6 +70,7 @@ def main() -> None:
     ap.add_argument("--resources", default=os.environ.get("PART_EDIT_RESOURCES", "/resources"))
     ap.add_argument("--limit", type=int, default=int(os.environ["LIMIT"]) if os.environ.get("LIMIT") else None)
     ap.add_argument("--manifest", type=Path, help="External JSONL with paths relative to its parent")
+    ap.add_argument("--pending-ids", type=Path, help="Shared resume snapshot from real_bench")
     args = ap.parse_args()
     shard_idx, num_shards = [int(x) for x in args.shard.split("/")]
     if num_shards < 1 or not (0 <= shard_idx < num_shards): raise ValueError(f"Invalid --shard {args.shard!r}")
@@ -88,7 +89,14 @@ def main() -> None:
     manifest = args.manifest or ds_root / "manifests/test.jsonl"
     if args.manifest:
         ds_root = manifest.resolve().parent
-    rows = load_records(manifest, ds_root, "infer", limit=limit)[shard_idx::num_shards]
+    rows = load_records(manifest, ds_root, "infer", limit=limit)
+    if args.pending_ids:
+        ids = json.loads(args.pending_ids.read_text())
+        by_id = {r["sample_id"]: r for r in rows}
+        if not isinstance(ids, list) or len(ids) != len(set(ids)) or set(ids) - by_id.keys():
+            raise ValueError("Invalid resume snapshot")
+        rows = [by_id[sid] for sid in ids]
+    rows = rows[shard_idx::num_shards]
     if not rows: log(stage, f"shard {shard_idx + 1}/{num_shards}: 0 images assigned, exiting"); return
     pending = [r for r in rows if not (preds_dir / f"{r['sample_id']}.png").is_file()]
     if not pending: log(stage, f"shard {shard_idx + 1}/{num_shards}: all {len(rows)} images already exist, SKIP"); return

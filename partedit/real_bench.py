@@ -70,6 +70,38 @@ def validate(manifest, limit):
     return rows, digest.hexdigest()[:12]
 
 
+def select_gpus(visible_count, mask, ngpu=None, ids=None, dry_run=False):
+    """Keep physical identifiers when re-masking each subprocess to one GPU."""
+    if ngpu is not None and ngpu <= 0:
+        raise ValueError("--ngpu must be positive")
+    if not visible_count and not dry_run:
+        raise ValueError("No visible CUDA devices. Check CUDA_VISIBLE_DEVICES and Docker --gpus.")
+    def split(value):
+        devices = [s.strip() for s in value.split(",")]
+        if len(set(devices)) != len(devices) or any(
+            not re.fullmatch(r"0|[1-9][0-9]*|(?:GPU|MIG)-[A-Za-z0-9_./-]+", x) for x in devices
+        ):
+            raise ValueError(f"Invalid or duplicate GPU IDs: {value}")
+        return devices
+
+    requested = split(ids) if ids and ids != "auto" else None
+    if mask is not None:
+        available = [] if mask.strip() in ("", "-1") else split(mask)
+        if visible_count:
+            available = available[:visible_count]
+    elif not visible_count and dry_run:
+        available = requested or list(map(str, range(ngpu or 0)))
+    else:
+        available = list(map(str, range(visible_count)))
+    if requested:
+        if not set(requested).issubset(available):
+            raise ValueError(f"Requested GPU IDs {requested} outside visible set {available}")
+        return requested
+    if ngpu and ngpu > len(available):
+        raise ValueError(f"Requested {ngpu} GPUs but only {len(available)} visible: {available}")
+    return available[:ngpu]
+
+
 def worker_env(gpus):
     env = dict(os.environ, CUDA_VISIBLE_DEVICES=",".join(gpus), OMP_NUM_THREADS="1",
                MKL_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1", PYTHONUNBUFFERED="1",
@@ -158,12 +190,22 @@ def score_checkpoint(dest, files, common, ckpt, gpus, lpips, progress=None):
         # Never mark a prediction directory from an earlier version for cleanup.
         if not (dest / "preds").exists():
             marker.touch()
-        if not all(p.is_file() for p in files):
-            launch(common, ckpt, gpus, len(files), progress)
+        missing = [p.stem for p in files if not p.is_file()]
+        if missing:
+            # Snapshot once before spawning. All workers must shard the same list,
+            # even when another worker already wrote images during startup.
+            snapshot = dest / "pending_ids.json"
+            atomic_write_json(snapshot, missing)
+            workers = min(len(gpus), len(missing))
+            if progress:
+                counts = {gpu: len(missing[i::workers]) for i, gpu in enumerate(gpus[:workers])}
+                progress.msg(f"SHARDS cached={len(files)-len(missing)} pending={len(missing)} images_per_gpu={counts}")
+            launch([*common, "--pending-ids", str(snapshot)], ckpt, gpus, len(missing), progress)
         if not all(p.is_file() for p in files):
             raise RuntimeError(f"Incomplete predictions in {dest}")
         command = [sys.executable, "-m", "partedit.evaluate", *common,
                    "--workers", str(len(gpus)), *([] if lpips else ["--no-lpips"])]
+        (dest / "pending_ids.json").unlink(missing_ok=True)
         if progress:
             (dest / "scored.json").unlink(missing_ok=True)
             progress.report("scoring", force=True)
@@ -200,7 +242,9 @@ def main():
     ap.add_argument("--exps", nargs="+", help="Default: every configured model in suite")
     ap.add_argument("--every", type=int, default=4)
     ap.add_argument("--epochs", type=int, nargs="+", help="Explicit 1-based epochs instead of stride")
-    ap.add_argument("--gpus", default=os.getenv("CUDA_VISIBLE_DEVICES") or "0,1,2,3,4,5,6,7")
+    group = ap.add_mutually_exclusive_group()
+    group.add_argument("--ngpu", type=int, help="Number of GPUs to use, in visible order (default: all visible)")
+    group.add_argument("--gpus", help="Explicit list of visible GPU IDs, e.g. 2,3,6,7")
     ap.add_argument("--limit", type=int)
     ap.add_argument("--watch", type=int, default=0, metavar="SECONDS")
     ap.add_argument("--dry-run", action="store_true")
@@ -213,9 +257,15 @@ def main():
     if args.inventory:
         inventory(resource_paths(args.resources)["outputs"])
         return
-    gpus = [s.strip() for s in args.gpus.split(",")]
-    if not all(gpus) or len(set(gpus)) != len(gpus):
-        ap.error("Invalid GPU list")
+    import torch
+    visible = torch.cuda.device_count()
+    try:
+        gpus = select_gpus(visible, os.getenv("CUDA_VISIBLE_DEVICES"), args.ngpu, args.gpus, args.dry_run)
+    except ValueError as exc:
+        ap.error(str(exc))
+    if not visible:
+        print("CPU dry-run only. Planned GPU mapping is unverified.")
+    print(f"CUDA visible={visible} selected={len(gpus)} GPU IDs={gpus}", flush=True)
     if args.every < 1 or min(args.epochs or [1]) < 1 or args.watch < 0:
         ap.error("Epoch numbers and stride start at 1, watch must be nonnegative")
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", args.suite):
