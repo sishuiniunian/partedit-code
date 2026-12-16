@@ -275,6 +275,12 @@ def main():
     if not folder.is_dir():
         ap.error(f"No checkpoint suite at {folder}")
     manifest = (args.manifest or paths["datasets"] / "real_bench_pairs" / DEFAULT).resolve()
+    if not manifest.is_file():
+        raise SystemExit(
+            f"Manifest not found: {manifest}\n"
+            f"Download real_bench_pairs from HuggingFace first:\n"
+            f"  python -m partedit.prepare --real-bench --resources {paths['root']}"
+        )
     rows, digest = validate(manifest, args.limit)
     name = re.sub(r"[^A-Za-z0-9_.-]", "_", manifest.stem)
     suite = f"real_bench/{args.suite}/{name}-{len(rows)}-{digest}"

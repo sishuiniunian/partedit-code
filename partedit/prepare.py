@@ -122,6 +122,28 @@ def run_prepare_all(root: Path, suite_dir: Optional[Path] = None) -> None:
     log("prepare", f"DONE all resources verified at {root}")
 
 
+
+def run_prepare_real_bench(root: Path, suite_dir: Optional[Path] = None) -> Path:
+    cfg, paths = load_base_config()["resources"], resource_paths(root)
+    rb, r_idx = cfg["real_bench"], cfg["real_bench_bundle_index"]
+    dest = resolve_under(paths["root"], cfg["real_bench_install_subdir"])
+    receipt = dest / ".resource_receipt.json"
+    if dest.is_dir() and receipt.is_file() and json.loads(receipt.read_text(encoding="utf-8")).get("bundle_index_sha256") == rb["index_sha256"]:
+        log("prepare | real_bench", f"SKIP verified real_bench_pairs at {dest}")
+        return dest
+    update_status(suite_dir, stage="prepare_real_bench", progress_pct=0.0)
+    idx_local = resolve_under(paths["root"] / ".downloads" / f"real_bench-{rb['revision']}", r_idx)
+    repo_type = rb.get("repo_type", "dataset")
+    _fetch_hf(rb["repo_id"], rb["revision"], r_idx, idx_local, rb["index_sha256"], repo_type, "real_bench/bundle_index.json")
+    index, pref = json.loads(idx_local.read_text(encoding="utf-8")), Path(r_idx).parent
+    for i, shard in enumerate(index["shards"], 1):
+        rp = (pref / shard["path"]).as_posix() if str(pref) not in ("", ".") else shard["path"]
+        _fetch_hf(rb["repo_id"], rb["revision"], rp, resolve_under(idx_local.parent, shard["path"]), shard["sha256"], repo_type, f"real_bench shard {i}/{len(index['shards'])}")
+    _extract_bundle(idx_local, dest)
+    update_status(suite_dir, stage="prepare_real_bench", progress_pct=100.0)
+    log("prepare | real_bench", f"DONE real_bench_pairs verified at {dest}")
+    return dest
+
 def run_check(root: Path, allow_subset: bool = False) -> None:
     import torch
     cfg, paths = load_base_config(), resource_paths(root)
@@ -371,7 +393,7 @@ def run_build_cache(mode: str, root: Path, *, num_shards: int, limit: Optional[i
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--all", action="store_true"); ap.add_argument("--check", action="store_true"); ap.add_argument("--allow-subset", action="store_true")
+    ap.add_argument("--all", action="store_true"); ap.add_argument("--real-bench", action="store_true"); ap.add_argument("--check", action="store_true"); ap.add_argument("--allow-subset", action="store_true")
     ap.add_argument("--cache", choices=["all"] + sorted(CACHE_SUBDIRS)); ap.add_argument("--worker", action="store_true")
     ap.add_argument("--resources", default=os.environ.get("PART_EDIT_RESOURCES", "/resources"))
     ap.add_argument("--num-shards", type=int, default=int(os.environ.get("NGPU", "8")))
@@ -385,6 +407,7 @@ def main() -> None:
         _run_cache_worker(args); return
     root, sdir = Path(args.resources).resolve(), Path(args.suite_dir) if args.suite_dir else None
     if args.all: run_prepare_all(root, sdir)
+    if args.real_bench: run_prepare_real_bench(root, sdir)
     if args.check: run_check(root, allow_subset=args.allow_subset)
     if args.cache:
         modes = list(CACHE_SUBDIRS) if args.cache == "all" else [args.cache]

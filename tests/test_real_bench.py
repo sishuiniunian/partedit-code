@@ -126,3 +126,66 @@ class RealBench(unittest.TestCase):
                 score_checkpoint(dest, files, [], None, list(map(str, range(new))), False)
                 self.assertTrue(all(p.exists() for p in files))
                 self.assertFalse((dest / "pending_ids.json").exists())
+
+
+    def test_real_bench_prepare_config_and_extract(self):
+        import hashlib, json, tarfile
+        from partedit.config import load_base_config
+        from partedit.prepare import run_prepare_real_bench
+
+        rb_cfg = load_base_config()["resources"]["real_bench"]
+        self.assertEqual(rb_cfg["repo_id"], "ZiYu1510/partedit")
+        self.assertEqual(len(rb_cfg["revision"]), 40)
+        self.assertEqual(len(rb_cfg["index_sha256"]), 64)
+
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work) / "res"
+            src = Path(work) / "src"
+            src.mkdir()
+            sample = src / "human_coarse_manifest.jsonl"
+            sample.write_text('{"sample_id": "s1"}\n', encoding="utf-8")
+            tar_path = Path(work) / "real_bench_pairs.tar"
+            with tarfile.open(tar_path, "w:") as tar:
+                tar.add(sample, arcname="human_coarse_manifest.jsonl")
+            tar_sha = hashlib.sha256(tar_path.read_bytes()).hexdigest()
+            sample_sha = hashlib.sha256(sample.read_bytes()).hexdigest()
+            index = {
+                "schema_version": 1,
+                "kind": "tar_resource_bundle",
+                "dataset_name": "real_bench_pairs",
+                "subset": False,
+                "shards": [{
+                    "path": "real_bench_pairs.tar",
+                    "bytes": tar_path.stat().st_size,
+                    "sha256": tar_sha,
+                    "files": [{"path": "human_coarse_manifest.jsonl", "bytes": sample.stat().st_size, "sha256": sample_sha}],
+                }],
+            }
+            idx_bytes = (json.dumps(index) + "\n").encode("utf-8")
+            idx_sha = hashlib.sha256(idx_bytes).hexdigest()
+            fake_base = {
+                "resources": {
+                    "real_bench_install_subdir": "datasets/real_bench_pairs",
+                    "real_bench_bundle_index": "real_bench/bundle_index.json",
+                    "real_bench": {
+                        "repo_id": "ZiYu1510/partedit",
+                        "revision": "0" * 40,
+                        "repo_type": "dataset",
+                        "index_sha256": idx_sha,
+                    },
+                }
+            }
+            calls = []
+            def fake_fetch(repo_id, revision, remote, dest, sha, repo_type="dataset", label=""):
+                calls.append(remote)
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_bytes(idx_bytes if remote.endswith("bundle_index.json") else tar_path.read_bytes())
+
+            with patch("partedit.prepare.load_base_config", return_value=fake_base),                  patch("partedit.prepare._fetch_hf", side_effect=fake_fetch):
+                dest = run_prepare_real_bench(root)
+                self.assertTrue((dest / "human_coarse_manifest.jsonl").is_file())
+                self.assertEqual(len(calls), 2)
+                # Second call must skip via receipt without re-fetching
+                dest2 = run_prepare_real_bench(root)
+                self.assertEqual(dest2, dest)
+                self.assertEqual(len(calls), 2)

@@ -98,3 +98,18 @@ docker run --rm --gpus all --shm-size 32g --ipc host \
 ```
 
 > 历史数据制作脚本（`relabel_3ddata_ours_lite.py`、`resplit_object_level.py`、`bundle_resources.py` 等）保留在 git 历史 `7cc7b69` 之前。
+
+---
+
+## 真实照片跨轮次评测（`real-bench-every4` 分支）
+
+完整操作手册见 [`REAL_BENCH.md`](REAL_BENCH.md)。真实照片评测集 `real_bench_pairs`（733 组原始配对，默认 `human_coarse_manifest.jsonl` 186 张）已托管至公开 HuggingFace 数据集 [`ZiYu1510/partedit`](https://huggingface.co/datasets/ZiYu1510/partedit)（revision `40f4768187755b79e3dd729ce4dea0299db5469b`，`real_bench/real_bench_pairs.tar`）：
+
+```bash
+# 1. 一键下载、SHA256 校验并解包至 /resources/datasets/real_bench_pairs（无需 HF_TOKEN）
+python -m partedit.prepare --real-bench --resources /resources
+
+# 2. 盘点已有正式训练套件并执行每 4 轮真实照片推理与评分
+python -m partedit.real_bench --resources /resources --inventory
+python -m partedit.real_bench --resources /resources --suite main_5ep --every 4 --dry-run
+```

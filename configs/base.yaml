@@ -94,6 +94,13 @@ resources:
         - path: tokenizer_2/tokenizer_config.json
           remote_path: tokenizer_2/tokenizer_config.json
           sha256: 1a3d2db64215ed77854dd4208aac5f8361c1b5471cabd19c0ef1472d1a895eb0
+  real_bench_install_subdir: datasets/real_bench_pairs
+  real_bench_bundle_index: real_bench/bundle_index.json
+  real_bench:
+    repo_id: ZiYu1510/partedit
+    revision: 40f4768187755b79e3dd729ce4dea0299db5469b
+    repo_type: dataset
+    index_sha256: a385f50e433c871aab42409980fd9c5b32fb0d6c82f98e5f8be20feec9a76d96
   metric_weights:
     repo_id: ZiYu1510/partedit
     revision: 17355762e8db956b2e355c728c0791795813098f
