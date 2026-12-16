@@ -1,3 +1,61 @@
+# Part_Edit_Experiments — `real-bench-every4` 分支（真实照片跨轮次评测）
+
+> **给目标机 AI / 操作者的完整执行清单（请严格按顺序执行，细节另见 [`REAL_BENCH.md`](REAL_BENCH.md)）**
+
+### 1. 铁律（开始前确认）
+- **保留原环境不动**：不要修改或删除现有训练目录、容器和正在运行的任务；**禁止运行 `run_all.sh` 或 `run_continue_20ep.sh`**。
+- **只用空闲卡**：先检查 `nvidia-smi` 与当前分配的显卡，不打断他人任务；可用 `--ngpu 2/4/8` 或 `--gpus 2,3,6,7` 指定卡号（不传则默认用全部可见卡）。
+- **分支与数据已全部托管就绪**：
+  - 代码：`https://github.com/sishuiniunian/partedit-code.git`，分支 `real-bench-every4`
+  - 真实照片评测集（公开，无需 `HF_TOKEN`）：`https://huggingface.co/datasets/ZiYu1510/partedit`，固定 revision `40f4768187755b79e3dd729ce4dea0299db5469b`（`real_bench/bundle_index.json` + `real_bench/real_bench_pairs.tar`，1.32 GiB，5,564 文件，默认 `human_coarse_manifest.jsonl` 186 张）
+
+### 2. 标准 6 步流程（在宿主机新目录执行，复用已有容器镜像，无需重建镜像）
+
+1. **拉取或更新代码到独立目录**（若已有 `partedit-real-eval` 目录则 `git pull --ff-only`）：
+   ```bash
+   git clone --branch real-bench-every4 --single-branch https://github.com/sishuiniunian/partedit-code.git partedit-real-eval
+   cd partedit-real-eval
+   ```
+2. **自动定位已有资源目录 `R` 与镜像 `IMAGE`**：找到原训练挂载的资源根目录（其下应有 `models/` 与 `outputs/<suite>/exp*/lora/`）以及已有 Docker 镜像（如 `partedit:v2`），替换下方变量：
+   ```bash
+   R=/data/partedit          # 按本机实际资源目录替换
+   IMAGE=partedit:v2         # 按本机实际镜像名替换
+   ```
+3. **下载并校验真实照片评测集**（已存在且校验通过时自动跳过；如需国内加速追加 `-e HF_ENDPOINT=https://hf-mirror.com`）：
+   ```bash
+   docker run --rm -v "$PWD:/workspace/partedit:ro" -v "$R:/resources" -w /workspace/partedit "$IMAGE" \
+     python -m partedit.prepare --real-bench --resources /resources
+   ```
+   （如在原 Python 环境直接运行：`python -m partedit.prepare --real-bench --resources "$R"`）
+4. **盘点全部正式训练套件与已导出轮次**（排除 `smoke`、`debug` 和测试套件）：
+   ```bash
+   docker run --rm -v "$PWD:/workspace/partedit:ro" -v "$R:/resources" -w /workspace/partedit "$IMAGE" \
+     python -m partedit.real_bench --resources /resources --inventory
+   ```
+5. **对每个正式套件 `S` 先做 `--dry-run` 与 8 张照片小样验证**（核查权重 `LOAD OK`、无报错、能正常产出指标）：
+   ```bash
+   S=main_5ep                # 替换为盘点出的正式套件名
+   opts=(--gpus all --shm-size 32g --ipc host -v "$PWD:/workspace/partedit:ro" -v "$R:/resources" -w /workspace/partedit)
+   cmd=(python -m partedit.real_bench --resources /resources --suite "$S" --every 4)
+   # 如只需部分卡，追加：cmd+=(--ngpu 4) 或 cmd+=(--gpus 2,3,6,7)
+
+   docker run --rm "${opts[@]}" "$IMAGE" "${cmd[@]}" --dry-run
+   # 按 dry-run 结果替换为实际存在的模型名和第 4 轮权重：
+   docker run --rm "${opts[@]}" "$IMAGE" "${cmd[@]}" --exps exp04_color_token --epochs 4 --limit 8
+   ```
+6. **小样通过后，按正式套件依次在后台启动全量评测**（默认 `human_coarse_manifest.jsonl` 186 张，每 4 轮一评，支持中断后重跑续评）：
+   ```bash
+   docker run -d --name "real-bench-$S" "${opts[@]}" "$IMAGE" "${cmd[@]}"
+   docker logs -f "real-bench-$S"
+   ```
+
+### 3. 监控与完工汇报要求
+- 进度查看：进入输出目录 `$R/outputs/real_bench/<suite>/human_coarse_manifest-186-051e2a7b6194/`，查看 `tail -f progress.log`、`cat progress.json`、`cat summary.csv`。
+- 完成后向用户逐套件汇报：**完成图片数、失败数、各模型/轮次关键指标（`DE00_HEX`、`DE00_ref`、`IoU` 等）、`summary.csv` 完整路径，以及缺失/跳过的权重**。
+- 详细参数（切换卡数、四份清单、`--watch`、`--lpips`、权重审计口径）见 [`REAL_BENCH.md`](REAL_BENCH.md)。
+
+---
+
 # Part_Edit_Experiments (v2)
 
 基于魔搭开源框架 **DiffSynth-Studio 2.1.12**（原样内置于 `vendor/DiffSynth-Studio`，零源码修改）的 FLUX.1-Fill-dev 部件改色 8 组对照实验套件，针对 **8 × RTX 4090（物理 24 GB）** 无人值守长跑重构。
@@ -98,18 +156,3 @@ docker run --rm --gpus all --shm-size 32g --ipc host \
 ```
 
 > 历史数据制作脚本（`relabel_3ddata_ours_lite.py`、`resplit_object_level.py`、`bundle_resources.py` 等）保留在 git 历史 `7cc7b69` 之前。
-
----
-
-## 真实照片跨轮次评测（`real-bench-every4` 分支）
-
-完整操作手册见 [`REAL_BENCH.md`](REAL_BENCH.md)。真实照片评测集 `real_bench_pairs`（733 组原始配对，默认 `human_coarse_manifest.jsonl` 186 张）已托管至公开 HuggingFace 数据集 [`ZiYu1510/partedit`](https://huggingface.co/datasets/ZiYu1510/partedit)（revision `40f4768187755b79e3dd729ce4dea0299db5469b`，`real_bench/real_bench_pairs.tar`）：
-
-```bash
-# 1. 一键下载、SHA256 校验并解包至 /resources/datasets/real_bench_pairs（无需 HF_TOKEN）
-python -m partedit.prepare --real-bench --resources /resources
-
-# 2. 盘点已有正式训练套件并执行每 4 轮真实照片推理与评分
-python -m partedit.real_bench --resources /resources --inventory
-python -m partedit.real_bench --resources /resources --suite main_5ep --every 4 --dry-run
-```
