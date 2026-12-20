@@ -1,0 +1,11 @@
+logs/*
+!logs/README.md
+!logs/local_verification_summary.md
+!logs/smoke.csv
+data/
+models/
+runs/
+__pycache__/
+*.pyc
+*.log
+*.tmp
