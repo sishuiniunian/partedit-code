@@ -1,1 +1,1 @@
-本目录存放脱敏的本机验证记录。远程长任务的实时日志默认在 $ROOT/logs 和 $ROOT/$TAG/{smoke,full}/模型名/logs，避免将样本、模型路径、训练输出和环境信息提交到 GitHub。运行 python3 status.py 即可查看每张卡最近一次进度。
+本目录存放脱敏的本机验证记录。远程长任务的实时日志默认在 $ROOT/logs 和 $ROOT/$TAG/{smoke,full}/模型名/logs，避免将样本、模型路径、训练输出和环境信息提交到 GitHub。在 backbone_training 下运行 bash docker.sh remote status 或 bash docker.sh local status 查看最近进度。历史预检在宿主机环境完成，容器构建、多卡通信和 24 GB 卡上的峰值以目标机器实测为准。

@@ -1,62 +1,96 @@
-# Part-Edit 基座微调与评测
+# Part-Edit 基座微调与评测 · Docker
 
-只训练原生编辑基座的 LoRA。两台机器分别运行自己的队列。FLUX.2 已停用，不会下载权重，也不能通过任务名启动。既往测试记录保留在本地。
+**这次只跑原生编辑基座 LoRA。** 使用本目录的 [Dockerfile](Dockerfile)，从仓库根目录构建。仓库根目录原有的 Dockerfile 和 run_all.sh 用于之前的 FLUX.1-Fill 实验。请保留整个仓库，远程镜像会读取根目录的 requirements.txt 和 vendor/DiffSynth-Studio。
 
-| 机器 | 命令 | 顺序 | 产物根目录 |
+| 机器 | 镜像 | 默认队列 | 宿主机默认 ROOT |
 |---|---|---|---|
-| 远程 8 × 4090 24GB | `bash launch.sh` | q2511、q2511_swatch、q21、q21_swatch、kontext | ~/partedit_base_runs |
-| 本地 2 卡 | `CUDA_VISIBLE_DEVICES=2,4 bash local_sd.sh` | sd15、sdxl | ~/partedit_sd_runs |
+| 远程 8 × 4090 24GB | partedit-backbones:remote | q2511、q2511_swatch、q21、q21_swatch、kontext | ~/partedit_base_runs |
+| 本地 2 卡 | partedit-backbones:local | sd15、sdxl | ~/partedit_sd_runs |
 
-每个任务先跑小规模 smoke。通过后自动开始 full，跑完两套评测后再启动下一项。入口拒绝跨队列的任务名。两台机器分别使用独立的锁、日志、环境和结果表。未排入 Color Token 消融、数据规模实验或公开集测试。
+每个模型先做小规模训练、推理和评测（smoke），通过后自动跑正式实验（full），完成两套评测再换模型。两个队列拒绝跨组任务和 FLUX.2。当前不跑 Color Token 消融、数据规模实验或外部公开集。
 
-## 远程 8 卡操作
+## 给远程 8 卡机器的执行步骤
 
-需要 Linux、Git、Python 3.11（含 venv）、支持 CUDA 12.4 的驱动和足够的主机内存、磁盘空间。建议用本机 SSD 存放 ROOT。确认 8 张卡空闲，并让当前 shell 的 HF_TOKEN 有权访问数据及 black-forest-labs/FLUX.1-Kontext-dev 和 FLUX.1-dev。不要把令牌写入代码或日志。
+宿主机需要 Git、Bash、可访问的 Docker Engine、NVIDIA Container Toolkit、支持 CUDA 12.4 的驱动及可用的 8 张卡。无需宿主机 Conda、Python 或 CUDA 工具链。将 ROOT 放在可写的大容量本地 SSD，留出镜像、数据压缩包与解包文件、多个基座、特征缓存、预测和断点的空间。
+
+在当前 shell 配好 Hugging Face 只读令牌 HF_TOKEN。账号需要能访问 ZiYu1510/partedit、black-forest-labs/FLUX.1-Kontext-dev 和 black-forest-labs/FLUX.1-dev。令牌只在运行时通过环境变量传入，不要写进 Dockerfile、Git 或共享日志。
 
 ```bash
 git clone -b backbone-training https://github.com/sishuiniunian/partedit-code.git
 cd partedit-code/backbone_training
+# 已有该分支时，进入 backbone_training 后用 git pull --ff-only 更新
 export ROOT="$HOME/partedit_base_runs"
-mkdir -p "$ROOT/logs"
-PLAN_ONLY=1 bash launch.sh
-nohup bash launch.sh >> "$ROOT/logs/nohup.out" 2>&1 </dev/null &
+# 如未设置 HF_TOKEN，可在交互终端执行以下一行
+if [ -z "${HF_TOKEN:-}" ]; then read -rsp 'HF_TOKEN ' HF_TOKEN && echo; fi
+export HF_TOKEN
+docker version && nvidia-smi
+bash docker.sh remote plan
+bash docker.sh remote build && bash docker.sh remote check && bash docker.sh remote start
+bash docker.sh remote logs
 ```
 
-已有同分支仓库可执行 `git pull --ff-only`。没有 Kontext 权限时可先运行 `bash launch.sh q2511 q2511_swatch q21 q21_swatch`，获权后单独运行 `bash launch.sh kontext`。若只想预检，用 `bash setup.sh && bash run.sh smoke q2511`。远程只安装 DiffSynth 相关环境，脚本不需要远程安装 SD 环境。
+- `plan` 只打印计划。`build` 构建镜像并检查导入。`check` 在容器里检查每张卡的可见性、BF16、至少 20 GiB 空闲显存和 NCCL all-reduce，不下载权重。
+- `start` 后台启动，自动执行 GPU 检查并按需下载。首次启动可直接执行上面的命令。退出日志跟踪用 Ctrl+C，训练继续运行。
+- 可选的 `bash docker.sh remote prepare` 在 CPU 容器内先下载并校验数据，预取队列需要的模型。可加任务名，例如 `bash docker.sh remote prepare q2511`。同一 ROOT 同时只跑一个准备或训练任务。
+- 只做预检用 `bash docker.sh remote smoke q2511`。若 Kontext 授权还没通过，先用 `bash docker.sh remote start q2511 q2511_swatch q21 q21_swatch`，之后用 `bash docker.sh remote start kontext`。
+- 若需访问镜像站，设置受信任的 HF_ENDPOINT。可以设置 HF_HUB_DISABLE_XET=1。更新代码后重新 build，已运行的容器仍使用旧镜像。
 
-## 本地 SD
+## 本机 SD1.5 和 SDXL
 
-本地入口优先复用 lab-59 已有的 Blender、Real-186、~/partedit_probe/models 及 flux-fill 和 qwen-image-edit 两个 Python 环境。后者仅供读取数据、评测及汇总，无需再下载 Qwen。其他机器缺少这些资源时按需创建 SD 环境与下载数据、模型。可覆盖 BLENDER、REAL、MODELS、SDPY、QPY。
+在同一分支的 backbone_training 目录执行。卡号按当时空闲情况选择。以下示例保留 lab-59 的两卡设置。
 
 ```bash
-PLAN_ONLY=1 bash local_sd.sh
-nvidia-smi
-# 先检查是否已有队列，避免重复启动。卡号按机器实际空闲情况选择。
 export ROOT="$HOME/partedit_sd_runs"
-mkdir -p "$ROOT/logs"
-CUDA_VISIBLE_DEVICES=2,4 nohup bash local_sd.sh >> "$ROOT/logs/nohup.out" 2>&1 </dev/null &
+nvidia-smi
+export GPUS=2,4
+bash docker.sh local plan
+bash docker.sh local build && bash docker.sh local check && bash docker.sh local start
+bash docker.sh local logs
 ```
 
-指定一个模型可用 `CUDA_VISIBLE_DEVICES=2,4 bash local_sd.sh sdxl`。单卡可设 NPROC=1。全局批量默认 8，2 卡时每卡累积 4 次，8 卡时每卡 1 次。NPROC 必须整除 GLOBAL_BATCH。不同实验改用不同 TAG，恢复同一任务时保持配置与数据不变。
+lab-59 自动只读挂载已有的 ~/partedit_probe/models、~/partedit_lab59_resources/datasets/blender 和 ~/archive/zhouzy/Part_Edit_file/collect_photo_seg/real_bench_pairs。模型沿用原绝对路径，以匹配既有 config.json。其他机器可设置 MODELS、BLENDER、REAL 为完整的宿主机绝对目录，未提供的资源按需下载。提供 MODELS 会关闭模型下载，需包含对应模型的完整文件。新机器如需下载，请提前导出 HF_TOKEN。
 
-## 进度与中断恢复
+仅测试 SDXL 可用 `GPUS=2,4 bash docker.sh local smoke sdxl`。要单独验证新容器能从头训练，可用 `TAG=docker_test GPUS=2,4 bash docker.sh local smoke sd15`，避免命中已有预检断点。单卡新实验可用 `TAG=single NPROC=1 GPUS=2 bash docker.sh local start sd15`。全局批量默认 8，NPROC 必须整除 GLOBAL_BATCH。
+
+## 与旧实验对应的 Docker 参数
+
+镜像沿用旧版固定摘要的 PyTorch 2.6.0、CUDA 12.4、cuDNN 9。远程使用仓库内置 DiffSynth、Transformers 5 和 bitsandbytes，本地使用 Diffusers 和 Transformers 4。两个镜像的工作目录为 /workspace/partedit/backbone_training。宿主机 ROOT 挂载到 /resources，容器使用宿主机用户的 UID/GID，独立分配 32 GiB 共享内存上限，默认关闭 NCCL P2P 和 IB。
+
+如果调度平台要求提供原始 Docker 命令，以下为远程默认队列的示例。**与上面的脚本二选一**，在仓库根目录执行。
 
 ```bash
-# 本地
-PROFILE=local python3 status.py
-tail -f ~/partedit_sd_runs/logs/queue.log
-# 远程
-python3 status.py
-tail -f ~/partedit_base_runs/logs/queue.log
+export ROOT="${ROOT:-$HOME/partedit_base_runs}"
+mkdir -p "$ROOT"
+docker build -f backbone_training/Dockerfile --target remote -t partedit-backbones:remote .
+docker run --rm -d --init --name partedit-backbones-remote \
+  --gpus all --shm-size 32g --user "$(id -u):$(id -g)" \
+  -e USER=partedit -e HOME=/tmp/partedit -e HF_TOKEN \
+  -v "$ROOT:/resources" partedit-backbones:remote launch
+docker logs -f partedit-backbones-remote
+docker exec partedit-backbones-remote python status.py
 ```
 
-设置了自定义 ROOT 时，以上脚本和日志路径均使用该目录。status 的 GPU 是进程内序号，物理卡映射见 queue.log 的 START 行。ETA 仅代表当前阶段。预检的数值不能用于论文比较。
+本地构建参数改成 `--target local -t partedit-backbones:local`，运行时使用该镜像和独立容器名、ROOT，GPU 参数用 `--gpus '"device=2,4"'`。容器内切勿再次指定物理卡号。lab-59 建议直接用脚本，自动加入三个只读挂载。入口支持 plan、check、prepare、smoke、launch、status、bash、python。修改旧实验的根目录 Dockerfile 不会改变这套镜像。
 
-- `$ROOT/logs/` 记录安装、队列、故障和每 10 秒的全机 GPU 遥测。卡间共享时注意排除其他任务。
-- `$ROOT/$TAG/{smoke,full}/模型名/` 下的 config.json 保存参数。TAG 默认为 default。logs/rank*.jsonl 含训练样本、每步 loss、梯度范数、学习率、吞吐、显存和 ETA，status*.json 为最新快照。
-- 训练时保存 latest.pt 和每轮 ep*.safetensors。编码缓存和预测文件按样本跳过，重跑同一启动命令从最近断点续训。只有全部评测完成才会写 complete。每轮最后一个批次会从打乱后的开头补足。
-- b150、real 分别保存 PNG、cases.csv、summary.csv。全局 all_metrics.csv 的 run 列区分 smoke 与 full。只汇报 full。
-- 如发生 OOM，先检查是否有其他进程。对 DiT 可用新的 TAG 和 ACT_OFFLOAD=1 预检。调整 SIDE 会改变比较条件。CAP_GIB 默认 21，只约束 PyTorch 分配器。采样超过 23 GiB 会报错，无法保证两次采样之间的整卡峰值。用真实 8 卡预检和长任务日志评估吞吐及显存。
+## 日志、停止和恢复
+
+```bash
+# 以下以远程为例，本机把 remote 换成 local 并使用本地 ROOT
+bash docker.sh remote status
+tail -f "$ROOT/logs/container.log"
+# 确需中断时执行
+bash docker.sh remote stop
+# 保持 ROOT、TAG、卡数、配置和数据不变，重新启动可恢复
+bash docker.sh remote start
+```
+
+容器退出后自动清理，文件保留在宿主机。机器重启后需重新执行 start。status 在独立 CPU 容器内读取快照，AGE 表示距离上次更新的秒数。进程是否存活以 `docker ps` 为准，ETA 只代表当前阶段。
+
+- `$ROOT/logs/` 下 build-*.log 记录构建，*.freeze 记录包版本，container.log 包含设备 UUID、NCCL、准备和队列输出，queue.log 记录训练阶段，gpus.csv 每 10 秒记录可见 GPU 的负载与显存。
+- `$ROOT/$TAG/{smoke,full}/模型名/` 下 config.json 保存参数。TAG 默认 default。logs/rank*.jsonl 记录每步样本、loss、梯度范数、学习率、吞吐、显存和 ETA，status*.json 为最新快照。GPU 序号是容器内编号，可通过 container.log 的 UUID 映射到物理卡。
+- latest.pt 和每轮 ep*.safetensors 保存在挂载目录。编码缓存和预测文件按样本跳过，训练从最近断点恢复。完成所有评测后写入 complete。每轮最后一个批次从打乱后的开头补足。
+- b150、real 各保存 PNG、cases.csv、summary.csv。全局 all_metrics.csv 的 run 列区分 smoke 与 full。只汇报 full。
+- Docker socket permission denied 表示当前账号无法连接 Docker 引擎，请联系管理员开通访问或使用已授权的容器节点。若 NCCL 检查失败，先检查容器可见 GPU 和驱动。若显存不足，检查其他进程，对 DiT 可换新 TAG 并设 ACT_OFFLOAD=1 做预检。CAP_GIB 默认 21，仅约束 PyTorch 分配器，采样超过 23 GiB 会报错。仍需在真实 8 卡机器上观察整卡峰值和吞吐，无法靠采样保证瞬时总显存和利用率。
 
 ## 对照协议
 

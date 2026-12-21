@@ -4,13 +4,10 @@ case "$PROFILE" in
   remote)
     defaults=(q2511 q2511_swatch q21 q21_swatch kontext)
     export ROOT="${ROOT:-$HOME/partedit_base_runs}" NPROC="${NPROC:-8}"
-    export QPY="${QPY:-$ROOT/env/bin/python}"
     ;;
   local)
     defaults=(sd15 sdxl)
     export ROOT="${ROOT:-$HOME/partedit_sd_runs}" NPROC="${NPROC:-2}"
-    export SDPY="${SDPY:-$ROOT/sd/bin/python}"
-    export QPY="${QPY:-$SDPY}"
     ;;
   *) echo "Unknown PROFILE=$PROFILE" >&2; exit 2 ;;
 esac

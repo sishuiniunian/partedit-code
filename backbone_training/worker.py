@@ -52,7 +52,11 @@ def log(event,**info):
 def sample_gpu():
     try:
         visible=os.environ.get('CUDA_VISIBLE_DEVICES')
-        device=visible.split(',')[rank] if visible else str(rank)
+        device=getattr(torch.cuda.get_device_properties(rank),'uuid',None)
+        if device:
+            device='GPU-'+str(device).removeprefix('GPU-')
+        else:
+            device=visible.split(',')[rank] if visible else str(rank)
         raw=subprocess.check_output(['nvidia-smi','-i',device,
             '--query-gpu=utilization.gpu,memory.used,power.draw',
             '--format=csv,noheader,nounits'],text=True,timeout=6)

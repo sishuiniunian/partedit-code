@@ -1,0 +1,14 @@
+**
+!requirements.txt
+!backbone_training/
+!backbone_training/*.py
+!backbone_training/*.sh
+!backbone_training/blender150.txt
+!backbone_training/requirements-sd.txt
+!vendor/
+!vendor/DiffSynth-Studio/
+!vendor/DiffSynth-Studio/LICENSE
+!vendor/DiffSynth-Studio/diffsynth/
+!vendor/DiffSynth-Studio/diffsynth/**
+**/__pycache__/
+**/*.pyc

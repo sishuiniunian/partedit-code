@@ -1,6 +1,16 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")"
+if [[ ${PARTEDIT_CONTAINER:-} != 1 ]]; then
+  action=${1:-smoke}
+  if (( $# )); then shift; fi
+  case "$action" in
+    full) action=start ;;
+    smoke) ;;
+    *) echo 'Expected smoke or full' >&2; exit 2 ;;
+  esac
+  exec bash docker.sh "${PROFILE:-remote}" "$action" "$@"
+fi
 source ./profile.sh
 export DATA="${DATA:-$ROOT/data}" MODELS="${MODELS:-$ROOT/models}" HF_HOME="${HF_HOME:-$ROOT/hf}"
 export CUDA_DEVICE_ORDER=PCI_BUS_ID
@@ -18,32 +28,31 @@ select_jobs "$@"
 mkdir -p "$ROOT/logs"
 exec 9>"$ROOT/queue.lock"
 flock -n 9 || { echo 'another queue owns ROOT';exit 1; }
-exec > >(tee -a "$ROOT/logs/queue.log") 2>&1
+exec > >(tee -a "$ROOT/logs/queue.log" 9>&-) 2>&1
 stamp(){ echo "$(date -Is) $*"; }
 trap 'stamp "FAILED job=${job:-setup} line=$LINENO exit=$?"' ERR
-stamp "START profile=$PROFILE mode=$mode jobs=$* GPUs=${CUDA_VISIBLE_DEVICES:-all} total_processes=$NPROC"
+stamp "START profile=$PROFILE mode=$mode jobs=$* GPUs=${NVIDIA_VISIBLE_DEVICES:-all} total_processes=$NPROC"
 nvidia-smi --query-gpu=index,name,memory.free,memory.total --format=csv
 df -h "$ROOT"
-"$QPY" monitor.py "$ROOT" 9>&- &
+python monitor.py "$ROOT" 9>&- &
 monitor=$!
 trap 'kill "$monitor" 2>/dev/null || true' EXIT
-"$QPY" -c "import torch; assert torch.cuda.device_count()>=$NPROC, 'not enough visible devices'"
-"$QPY" data.py
+python -c "import torch; assert torch.cuda.device_count()>=$NPROC, 'not enough visible devices'"
+python data.py
 for job in "${jobs[@]}";do
-  py="$QPY"; if [[ $job == sd* ]];then py="$SDPY";fi
   export RUN="$ROOT/${TAG:-default}/$mode/$job"
   mkdir -p "$RUN/logs"
   stamp "JOB $job $RUN"
-  if [[ ${LOCAL_MODELS:-0} != 1 ]];then "$QPY" data.py "$job";fi
+  if [[ ${LOCAL_MODELS:-0} != 1 ]];then python data.py "$job";fi
   for stage in encode train;do
     stamp "$job $stage"
-    HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 "$py" -m torch.distributed.run --standalone --nproc_per_node="$NPROC" worker.py "$job" "$stage" 2>&1 | tee -a "$RUN/logs/$stage.log"
+    HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 python -m torch.distributed.run --standalone --nproc_per_node="$NPROC" worker.py "$job" "$stage" 2>&1 | tee -a "$RUN/logs/$stage.log"
   done
   for split in b150 real;do
     stamp "$job eval $split"
-    "$QPY" evaluate.py "$split" "$RUN/$split" 2>&1 | tee -a "$RUN/logs/eval.log"
+    python evaluate.py "$split" "$RUN/$split" 2>&1 | tee -a "$RUN/logs/eval.log"
   done
-  "$QPY" summary.py
+  python summary.py
   stamp "DONE $job" | tee "$RUN/complete"
 done
 stamp 'FINISHED all requested jobs'
