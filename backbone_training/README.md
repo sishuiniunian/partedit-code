@@ -9,6 +9,14 @@
 
 每个模型先做小规模训练、推理和评测（smoke），通过后自动跑正式实验（full），完成两套评测再换模型。两个队列拒绝跨组任务和 FLUX.2。当前不跑 Color Token 消融、数据规模实验或外部公开集。
 
+## 分辨率和实验可比性
+
+旧 FLUX.1-Fill 主实验的 base.yaml 使用 max_pixels=1048576。逐份读取 keep_source_verified 中的训练缓存，4,230 张为 1024×1024，4,113 张为 1200×800。该缓存按清单行号命名。
+
+本目录的 smoke 和 full **均默认 SIDE=512**，这是针对 24 GiB 的保守起点。训练和推理按长边缩小后对齐到 32 的倍数，对应 512×512、512×352。原始数据保持原样。评测把输出缩放回原图尺寸计算指标，缩放无法恢复模型未看到的细节。与旧实验做论文对照时，应另做匹配输入尺寸的比较，并区分训练和推理尺寸。切换 SIDE 需新 TAG，先重新测显存。SIDE=1024 会把横图也缩小，直接设 1200 又会把横图宽度对齐到 1216，均无法精确复刻旧配置。
+
+见 [本机显存与吞吐验证](logs/runtime_verification.md)。
+
 ## 给远程 8 卡机器的执行步骤
 
 宿主机需要 Git、Bash、可访问的 Docker Engine、NVIDIA Container Toolkit、支持 CUDA 12.4 的驱动及可用的 8 张卡。无需宿主机 Conda、Python 或 CUDA 工具链。将 ROOT 放在可写的大容量本地 SSD，留出镜像、数据压缩包与解包文件、多个基座、特征缓存、预测和断点的空间。
@@ -29,7 +37,7 @@ bash docker.sh remote build && bash docker.sh remote check && bash docker.sh rem
 bash docker.sh remote logs
 ```
 
-- `plan` 只打印计划。`build` 构建镜像并检查导入。`check` 在容器里检查每张卡的可见性、BF16、至少 20 GiB 空闲显存和 NCCL all-reduce，不下载权重。
+- `plan` 只打印计划。`build` 构建镜像并检查导入。`check` 在容器里检查每张卡的可见性、BF16、远程至少 22 GiB 空闲显存（本地至少 20 GiB）和 NCCL all-reduce，不下载权重。
 - `start` 后台启动，自动执行 GPU 检查并按需下载。首次启动可直接执行上面的命令。退出日志跟踪用 Ctrl+C，训练继续运行。
 - 可选的 `bash docker.sh remote prepare` 在 CPU 容器内先下载并校验数据，预取队列需要的模型。可加任务名，例如 `bash docker.sh remote prepare q2511`。同一 ROOT 同时只跑一个准备或训练任务。
 - 只做预检用 `bash docker.sh remote smoke q2511`。若 Kontext 授权还没通过，先用 `bash docker.sh remote start q2511 q2511_swatch q21 q21_swatch`，之后用 `bash docker.sh remote start kontext`。
@@ -72,6 +80,21 @@ docker exec partedit-backbones-remote python status.py
 
 本地构建参数改成 `--target local -t partedit-backbones:local`，运行时使用该镜像和独立容器名、ROOT，GPU 参数用 `--gpus '"device=2,4"'`。容器内切勿再次指定物理卡号。lab-59 建议直接用脚本，自动加入三个只读挂载。入口支持 plan、check、prepare、smoke、launch、status、bash、python。修改旧实验的根目录 Dockerfile 不会改变这套镜像。
 
+## 远程 24 GiB 显存、吞吐与对照条件
+
+默认值随镜像生效。优先关注每秒训练图片数、同步耗时和剩余显存。下载、等锁、加载、CPU 评测时，GPU 利用率会下降。
+
+- **容量保护**。启动远程任务前要求每卡至少 22 GiB 空闲。每个工作进程的 PyTorch 分配器上限取 CAP_GIB 和启动空闲量减 2 GiB 的较小值，CAP_GIB 默认 21，可设 18 至 21。每步检查整卡占用，读到已用量达到 23 GiB 或剩余量不超过 1 GiB 会停止任务。NCCL、CUDA 上下文和其他进程会占用额外显存，瞬时峰值和外部抢占仍可能导致 OOM。
+- **减少重复计算**。远程 DiT 默认 ADAPTIVE_ACT=1。每次训练或恢复的首步全部使用梯度检查点。后续按各卡实时可用显存逐块判断是否保留激活，ACT_TARGET_GIB 在 Qwen 上默认 17、Kontext 上默认 18，表示前向阶段的软目标，包含模型和优化器。预算还要为反传留至少 3 GiB。接近分配器上限会下调目标。在梯度同步前若因保留激活发生 PyTorch OOM，该卡清空本步梯度并用相同样本和随机种子重试一次，后续回到全部重算。基础模式、加载、通信和优化器异常会直接报错，避免重复更新。ADAPTIVE_ACT=0 可关闭此优化，ACT_OFFLOAD=1 也会关闭它。
+- **减少卡间等待**。默认 SHAPE_BATCH=auto。新建的远程八卡 full 按该数据集元数据 render_batch 区分 square 和 bulk，先按原逻辑打乱和补齐，再优先把同尺寸样本分组，并随机打乱分组。默认 512 长边时，尺寸分别为 512×512 和 512×352。每轮 8,343 条样本加 1 条补齐，仍为 1,043 步。每轮样本集合、全局批量和更新次数不变，样本顺序及每步的随机数对应关系会改变。已有实验从 config.json 恢复原策略。严格复现旧顺序可设 SHAPE_BATCH=0。要让新建本地 SD 对照也使用相同分组，可用新 TAG 并设 SHAPE_BATCH=1。显式改变已保存的分组策略需要新 TAG。
+- **数据及通信**。CPU 预读下一张图，训练预取下一批特征，远程使用页锁定内存。初始广播和梯度同步按约 32 MiB 分组。远程按训练阶段启动时可用主机内存估算 1 至 4 个并发权重加载进程，兼顾容器内存限制。若主机内存偏紧，可用 LOAD_PARALLEL=1。建议把 ROOT 放在本地 NVMe 上，避免八个进程反复读取网络盘。
+- **对照检查**。以下命令分别使用独立的 TAG 比较同样的两步 smoke，第一步包含预热。两步只检查能否运行。正式吞吐应在八卡稳定训练时，结合持续多步的 avg_images_sec 和各卡 sync_ms 判断。
+
+```bash
+TAG=check_auto bash docker.sh remote smoke q21_swatch
+TAG=check_recompute ADAPTIVE_ACT=0 bash docker.sh remote smoke q21_swatch
+```
+
 ## 日志、停止和恢复
 
 ```bash
@@ -86,11 +109,14 @@ bash docker.sh remote start
 
 容器退出后自动清理，文件保留在宿主机。机器重启后需重新执行 start。status 在独立 CPU 容器内读取快照，AGE 表示距离上次更新的秒数。进程是否存活以 `docker ps` 为准，ETA 只代表当前阶段。
 
-- `$ROOT/logs/` 下 build-*.log 记录构建，*.freeze 记录包版本，container.log 包含设备 UUID、NCCL、准备和队列输出，queue.log 记录训练阶段，gpus.csv 每 10 秒记录可见 GPU 的负载与显存。
+- `$ROOT/logs/` 下 build-*.log 记录构建，*.freeze 记录包版本，container.log 包含设备 UUID、NCCL、准备和队列输出，queue.log 记录训练阶段，gpus.csv 约每 2 秒采集一次可见 GPU 的负载、显存、功率和温度。phases.jsonl 按 session 记录每次切换和上一阶段耗时。phase.json 记录当前阶段、任务序号、下一个任务及错误位置，live.json 保存最新设备快照。每 30 秒输出一次 HEARTBEAT，等待加载时也会显示。
 - `$ROOT/$TAG/{smoke,full}/模型名/` 下 config.json 保存参数。TAG 默认 default。logs/rank*.jsonl 记录每步样本、loss、梯度范数、学习率、吞吐、显存和 ETA，status*.json 为最新快照。GPU 序号是容器内编号，可通过 container.log 的 UUID 映射到物理卡。
+- 各任务 logs/devices.jsonl 按 UUID 关联 GPU、进程、任务和阶段。训练时同一阶段约一分钟平均利用率低于 70%、显存占用达到 22 GiB 或剩余量低于约 1.5 GiB 会在心跳中提示。样本不足或加载阶段不会触发训练低利用率提示。status 里 avg60 表示同一活动最近 60 秒的采样均值。
+- 每步字段包含等数据 input_wait_ms、前反向 forward_backward_ms、同步 sync_ms、优化器 optimizer_ms、当步 images_sec、含保存等开销的累计 avg_images_sec、保留与重算块数、当步分配与预留峰值。输入等待与 GPU 时间可能重叠。sync_ms 包含等其他卡的时间。遇到长时间低利用率，先看 loading / waiting_for_host_RAM，再看 input_wait_ms 和各卡 sync_ms 是否分化。
+- logs/performance.json 按卡汇总本次调用的加载、排队、保存时间、显存、利用率、耗时中位数和 P95。步耗时统计排除预热首步。另见队列日志 PERF 行。若任务太短没有采到训练利用率，显示 n/a。
 - latest.pt 和每轮 ep*.safetensors 保存在挂载目录。编码缓存和预测文件按样本跳过，训练从最近断点恢复。完成所有评测后写入 complete。每轮最后一个批次从打乱后的开头补足。
 - b150、real 各保存 PNG、cases.csv、summary.csv。全局 all_metrics.csv 的 run 列区分 smoke 与 full。只汇报 full。
-- Docker socket permission denied 表示当前账号无法连接 Docker 引擎，请联系管理员开通访问或使用已授权的容器节点。若 NCCL 检查失败，先检查容器可见 GPU 和驱动。若显存不足，检查其他进程，对 DiT 可换新 TAG 并设 ACT_OFFLOAD=1 做预检。CAP_GIB 默认 21，仅约束 PyTorch 分配器，采样超过 23 GiB 会报错。仍需在真实 8 卡机器上观察整卡峰值和吞吐，无法靠采样保证瞬时总显存和利用率。
+- Docker socket permission denied 表示当前账号无法连接 Docker 引擎，请联系管理员开通访问或使用已授权的容器节点。若 NCCL 检查失败，先检查容器可见 GPU 和驱动。若显存不足，检查其他进程，对 DiT 可换新 TAG 并设 ACT_OFFLOAD=1 做预检。仍需在真实 8 卡机器上观察整卡峰值和吞吐。
 
 ## 对照协议
 

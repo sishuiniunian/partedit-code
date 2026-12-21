@@ -30,29 +30,60 @@ exec 9>"$ROOT/queue.lock"
 flock -n 9 || { echo 'another queue owns ROOT';exit 1; }
 exec > >(tee -a "$ROOT/logs/queue.log" 9>&-) 2>&1
 stamp(){ echo "$(date -Is) $*"; }
-trap 'stamp "FAILED job=${job:-setup} line=$LINENO exit=$?"' ERR
-stamp "START profile=$PROFILE mode=$mode jobs=$* GPUs=${NVIDIA_VISIBLE_DEVICES:-all} total_processes=$NPROC"
+export RUN_SESSION="$(date +%s)-$$-$RANDOM"
+phase(){
+  current=$1
+  python monitor.py "$ROOT" "$current" "${job:-setup}" "$mode" "${2:-}"
+}
+failed(){
+  trap - ERR
+  stamp "FAILED job=${job:-setup} stage=${current:-setup} line=$1 exit=$2"
+  phase failed "stage=${current:-setup} line=$1 exit=$2" || true
+  exit "$2"
+}
+trap 'failed "$LINENO" "$?"' ERR
+job=${jobs[0]}
+phase preflight
+
+stamp "START profile=$PROFILE mode=$mode jobs=$* GPUs=${NVIDIA_VISIBLE_DEVICES:-all} total_processes=$NPROC SIDE=${SIDE:-512} alignment=32"
 nvidia-smi --query-gpu=index,name,memory.free,memory.total --format=csv
 df -h "$ROOT"
 python monitor.py "$ROOT" 9>&- &
 monitor=$!
 trap 'kill "$monitor" 2>/dev/null || true' EXIT
 python -c "import torch; assert torch.cuda.device_count()>=$NPROC, 'not enough visible devices'"
+phase dataset
 python data.py
+export QUEUE_TOTAL="${QUEUE_TOTAL:-${#jobs[@]}}"
+job_index=${QUEUE_INDEX:-1}
+job_index=$((job_index-1))
 for job in "${jobs[@]}";do
   export RUN="$ROOT/${TAG:-default}/$mode/$job"
   mkdir -p "$RUN/logs"
-  stamp "JOB $job $RUN"
+  job_index=$((job_index+1))
+  export QUEUE_INDEX=$job_index
+  if (( ${#jobs[@]} > 1 ));then export QUEUE_NEXT="${jobs[$job_index]:-end}";fi
+  stamp "JOB $job $RUN index=$job_index/$QUEUE_TOTAL next=${QUEUE_NEXT:-end} session=$RUN_SESSION"
+  phase weights
   if [[ ${LOCAL_MODELS:-0} != 1 ]];then python data.py "$job";fi
   for stage in encode train;do
-    stamp "$job $stage"
-    HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 python -m torch.distributed.run --standalone --nproc_per_node="$NPROC" worker.py "$job" "$stage" 2>&1 | tee -a "$RUN/logs/$stage.log"
+    slots=${LOAD_PARALLEL:-}
+    if [[ -z $slots ]];then
+      if [[ $PROFILE == remote ]];then slots=$(python runtime.py);else slots=2;fi
+    fi
+    phase "$stage" "load_parallel=$slots"
+    stamp "$job $stage load_parallel=$slots cap_GiB=${CAP_GIB:-21} adaptive=${ADAPTIVE_ACT:-1} activation_target_GiB=${ACT_TARGET_GIB:-auto}"
+    LOAD_PARALLEL="$slots" HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 python -m torch.distributed.run --standalone --nproc_per_node="$NPROC" worker.py "$job" "$stage" 2>&1 | tee -a "$RUN/logs/$stage.log"
   done
   for split in b150 real;do
+    phase "eval_$split"
     stamp "$job eval $split"
     python evaluate.py "$split" "$RUN/$split" 2>&1 | tee -a "$RUN/logs/eval.log"
   done
+  phase summarize
+  python performance.py
   python summary.py
   stamp "DONE $job" | tee "$RUN/complete"
 done
+phase finished
 stamp 'FINISHED all requested jobs'

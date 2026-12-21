@@ -1,5 +1,6 @@
 logs/*
 !logs/README.md
+!logs/runtime_verification.md
 !logs/local_verification_summary.md
 !logs/smoke.csv
 data/

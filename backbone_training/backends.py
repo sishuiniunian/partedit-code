@@ -165,10 +165,10 @@ def encode_ds(p,key,example):
     assert data.get('kontext_latents' if key=='kontext' else 'edit_latents') is not None
     return data
 
-def loss_ds(p,data,key=''):
+def loss_ds(p,data,key='',selective=False):
     from diffsynth.diffusion.loss import FlowMatchSFTLoss
     offload=(os.getenv('ACT_OFFLOAD')=='1')
-    return FlowMatchSFTLoss(p,**data,use_gradient_checkpointing=True,
+    return FlowMatchSFTLoss(p,**data,use_gradient_checkpointing=not selective,
             use_gradient_checkpointing_offload=offload)
 
 @torch.no_grad()

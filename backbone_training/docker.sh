@@ -32,7 +32,7 @@ args=(run --rm --init --user "$(id -u):$(id -g)" -e USER=partedit -e HOME=/tmp/p
 if [[ $action == status ]]; then
   exec docker "${args[@]}" -e NVIDIA_VISIBLE_DEVICES=void "$image" status
 fi
-for key in HF_TOKEN HF_ENDPOINT HF_HUB_DISABLE_XET TAG LOAD_PARALLEL ACT_OFFLOAD CAP_GIB SIDE \
+for key in HF_TOKEN HF_ENDPOINT HF_HUB_DISABLE_XET TAG LOAD_PARALLEL ACT_OFFLOAD ADAPTIVE_ACT ACT_TARGET_GIB CAP_GIB SHAPE_BATCH SIDE \
            LR SEED EPOCHS STEPS LORA_RANK SAVE_EVERY EVAL_WORKERS NCCL_P2P_DISABLE NCCL_IB_DISABLE; do
   if [[ -n ${!key:-} ]]; then args+=(-e "$key"); fi
 done

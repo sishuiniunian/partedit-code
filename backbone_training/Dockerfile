@@ -16,7 +16,7 @@ COPY backbone_training/requirements-sd.txt ./
 RUN python -m pip install --no-cache-dir -r requirements-sd.txt
 COPY backbone_training/*.py backbone_training/*.sh backbone_training/blender150.txt ./
 RUN python -c 'from diffusers import AutoencoderKL, UNet2DConditionModel; from transformers import CLIPTextModel; import evaluate' \
-    && bash container.sh plan && bash test_docker.sh
+    && bash container.sh plan && python test_runtime.py && bash test_docker.sh
 
 FROM common AS remote
 ENV PROFILE=remote PYTHONPATH=/workspace/partedit/vendor/DiffSynth-Studio
@@ -27,4 +27,4 @@ COPY vendor/DiffSynth-Studio/diffsynth /workspace/partedit/vendor/DiffSynth-Stud
 COPY vendor/DiffSynth-Studio/LICENSE /workspace/partedit/vendor/DiffSynth-Studio/LICENSE
 COPY backbone_training/*.py backbone_training/*.sh backbone_training/blender150.txt ./
 RUN python -c 'import evaluate, bitsandbytes; from diffsynth.pipelines import qwen_image, qwen_image_21, flux_image' \
-    && bash container.sh plan && bash test_docker.sh
+    && bash container.sh plan && python test_runtime.py && bash test_docker.sh

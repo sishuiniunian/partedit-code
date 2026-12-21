@@ -2,12 +2,36 @@
 """Human- and AI-friendly live progress dashboard for backbone_training runs."""
 from __future__ import annotations
 import csv, json, os, time
+from monitor import read_json
 from pathlib import Path
 
 root = Path(os.environ.get("ROOT", Path.home() / ("partedit_sd_runs" if os.getenv("PROFILE")=="local" else "partedit_base_runs")))
 now = time.time()
 
 print(f"=== ROOT: {root} ===")
+phase = read_json(root/'logs/phase.json')
+live = read_json(root/'logs/live.json')
+if phase:
+    print(f"Queue {phase.get('position','?')}/{phase.get('count','?')}   next={phase.get('next_job','?')}")
+    print(f"{phase['time']}  {phase['tag']}/{phase['mode']}/{phase['job']}  "
+          f"{phase['phase']} {phase['detail']}  session={phase['session']}")
+    if 'previous_s' in phase:
+        print(f"Previous {phase['previous']} took {phase['previous_s']:.1f}s")
+if live and live.get('session')==phase.get('session') and live.get('start')==phase.get('start'):
+    age=int(now-(root/'logs/live.json').stat().st_mtime)
+    print(f"Sample age {age}s  phase {live['phase_s']}s  host RAM free {live['ram_free_GiB']} GiB  "
+          f"disk free {live['disk_free_GiB']} GiB")
+    if age>15:
+        print("STALE GPU sample. Check docker ps and container.log.")
+    print("GPU  rank   util   avg60   used/total MiB  free MiB   peak*  temp C  power W  event")
+    for gpu in live['gpus']:
+        print(f"{gpu['index']:>3}  {str(gpu['rank']):>4} {str(gpu['util_pct']):>5}% "
+              f"{str(gpu['avg60_pct']):>6}% {gpu['used_MiB']:>6}/{gpu['total_MiB']:<6} "
+              f"{gpu['free_MiB']:>8} {gpu['phase_peak_MiB']:>7} {str(gpu['temperature_C']):>7}"
+              f" {gpu['power_W']:>8}  {gpu['event']}")
+    print("* Highest device memory sampled during this phase (MiB).")
+    for warning in live['warnings']:
+        print('WARNING',warning)
 status_files = sorted(root.glob("*/*/*/logs/status*.json"))
 if not status_files:
     print("No status*.json found yet.")
@@ -37,6 +61,25 @@ else:
             f"{str(d.get('stage','-')):<7} {str(d.get('event','-')):<12} {prog:<18} "
             f"{eta:>7} {loss:>8} {gnorm:>8} {peak:>9}"
         )
+
+if phase:
+    logs=root/phase['tag']/phase['mode']/phase['job']/'logs'
+    for path in sorted(logs.glob('status*.json')):
+        snap=read_json(path)
+        if snap.get('session')!=phase['session']:
+            continue
+        if snap.get('event')=='error':
+            print(path.name,snap['traceback'].strip().splitlines()[-1])
+        if 'forward_backward_ms' in snap:
+            timing=' '.join(f"{k}={snap[k]}" for k in ('input_wait_ms','forward_backward_ms','sync_ms',
+                'optimizer_ms','avg_images_sec','kept_blocks','recomputed_blocks','step_reserved_peak_MiB') if k in snap)
+            print(path.stem,timing)
+    perf=read_json(logs/'performance.json')
+    if perf.get('session')==phase['session']:
+        for name,r in perf['ranks'].items():
+            print(name,'steps',r['steps'],'training util avg %',r.get('training_util_pct',{}).get('mean','n/a'),
+                  'max device MiB',r.get('device_used_MiB',{}).get('max','n/a'),
+                  'sync p95 ms',r.get('sync_ms',{}).get('p95','n/a'),'retries',r['retries'])
 
 metrics_csv = root / "all_metrics.csv"
 if metrics_csv.exists():
