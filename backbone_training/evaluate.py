@@ -18,6 +18,8 @@ def one(args):
     with Image.open(src) as im: size=im.size
     def read(p,mask=False):
         with Image.open(p) as im:
+            if p==pred and os.getenv('SIDE')=='native' and im.size!=size:
+                raise ValueError(f"{p} has size {im.size}, expected {size}")
             return np.asarray(im.convert('L' if mask else 'RGB').resize(size,Image.Resampling.NEAREST if mask else Image.Resampling.BICUBIC))
     a,b,t=read(src),read(pred),read(Path(row['root'])/row['target_image'])
     g=read(Path(row['root'])/row['exact_mask'],True)>127

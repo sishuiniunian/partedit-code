@@ -19,7 +19,8 @@ export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True DIFFSYNTH_SKIP_DOWNLOAD=
 export NCCL_P2P_DISABLE="${NCCL_P2P_DISABLE:-1}"
 mode=${1:-smoke}
 case "$mode" in
-  smoke) export LIMIT="$NPROC" TRAIN_LIMIT="$((GLOBAL_BATCH*2))" STEPS=2 EPOCHS=1 SAVE_EVERY=1 ;;
+  smoke) if [[ $SIDE == native ]];then export SMOKE_GEOMETRY=1;fi
+         export LIMIT="$NPROC" TRAIN_LIMIT="$((GLOBAL_BATCH*2))" STEPS=2 EPOCHS=1 SAVE_EVERY=1 ;;
   full) export LIMIT=0 TRAIN_LIMIT=0 STEPS="${STEPS:-30}" EPOCHS="${EPOCHS:-5}" ;;
   *) echo "Usage: bash run.sh smoke|full [q2511 ...]"; exit 2 ;;
 esac
@@ -45,7 +46,7 @@ trap 'failed "$LINENO" "$?"' ERR
 job=${jobs[0]}
 phase preflight
 
-stamp "START profile=$PROFILE mode=$mode jobs=$* GPUs=${NVIDIA_VISIBLE_DEVICES:-all} total_processes=$NPROC SIDE=${SIDE:-512} alignment=32"
+stamp "START profile=$PROFILE mode=$mode jobs=$* GPUs=${NVIDIA_VISIBLE_DEVICES:-all} total_processes=$NPROC SIDE=$SIDE"
 nvidia-smi --query-gpu=index,name,memory.free,memory.total --format=csv
 df -h "$ROOT"
 python monitor.py "$ROOT" 9>&- &

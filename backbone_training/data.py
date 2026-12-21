@@ -15,6 +15,10 @@ def rows(split):
     if split=='b150':
         ids=Path(__file__).with_name('blender150.txt').read_text().splitlines()
         data=[by_id[i] for i in ids]
+        if os.getenv('SMOKE_GEOMETRY')=='1':
+            # Exercise the wide canvas too, without changing the full evaluation.
+            wide=next(i for i,x in enumerate(data) if x['meta']['render_batch']=='bulk')
+            data.insert(1,data.pop(wide))
     expected={'train':8343,'val':492,'b150':150,'test':966,'real':186}[split]
     if len(data)!=expected: raise ValueError(f'{split}: expected {expected}, got {len(data)}')
     for x in data:

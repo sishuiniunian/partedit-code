@@ -5,10 +5,11 @@ cd "$(dirname "$0")"
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
 export HOME=$scratch PATH="$scratch:$PATH" HF_TOKEN=placeholder_for_test
-unset ROOT GPUS PROFILE NPROC GLOBAL_BATCH MODELS BLENDER REAL IMAGE CONTAINER_NAME PLAN_ONLY PARTEDIT_CONTAINER
+unset SIDE TAG ROOT GPUS PROFILE NPROC GLOBAL_BATCH MODELS BLENDER REAL IMAGE CONTAINER_NAME PLAN_ONLY PARTEDIT_CONTAINER
 cat > "$scratch/docker" <<'DOCKER'
 #!/usr/bin/env bash
 printf '%s\n' "$@"
+for key in "$@"; do case "$key" in SIDE|TAG) echo "$key=${!key}" ;; esac; done
 DOCKER
 chmod +x "$scratch/docker"
 expect() { grep -Fxq -- "$1" "$scratch/args" || { echo "Missing: $1" >&2; exit 1; }; }
@@ -25,8 +26,12 @@ for profile in local remote; do
   expect status
 done
 bash docker.sh remote start > "$scratch/args"
-for arg in --gpus all NPROC=8 --init -d --name launch q2511 q2511_swatch q21 q21_swatch kontext HF_TOKEN; do expect "$arg"; done
+for arg in SIDE=native TAG=native --gpus all NPROC=8 --init -d --name launch q2511 q2511_swatch q21 q21_swatch kontext HF_TOKEN; do expect "$arg"; done
 ! grep -q 'placeholder_for_test\|sd15\|sdxl\|flux2' "$scratch/args" || exit 1
+GPUS=2,3,4 NPROC=3 GLOBAL_BATCH=3 bash docker.sh remote smoke q21_swatch > "$scratch/args"
+for arg in '"device=2,3,4"' GLOBAL_BATCH=3 NPROC=3 SIDE=native TAG=native; do expect "$arg"; done
+SIDE=512 TAG=default bash docker.sh remote smoke q21 > "$scratch/args"
+expect SIDE=512; expect TAG=default
 mkdir -p "$HOME/partedit_probe/models/"{stable-diffusion-v1-5,diffusers} "$HOME/fake data" "$HOME/real"
 BLENDER="$HOME/fake data" REAL="$HOME/real" CUDA_VISIBLE_DEVICES=2,4 bash local_sd.sh > "$scratch/args"
 for arg in '"device=2,4"' NPROC=2 launch sd15 sdxl LOCAL_MODELS=1 "$HOME/fake data:/inputs/blender:ro" \
@@ -52,7 +57,7 @@ PYTHON
 printf '#!/usr/bin/env bash\nexit 0\n' > "$scratch/nvidia-smi"
 chmod +x "$scratch/python" "$scratch/nvidia-smi"
 export PARTEDIT_CONTAINER=1 ROOT="$scratch/resources" HF_HOME="$scratch/hf" PROFILE=remote
-unset LOCAL_MODELS TAG
+unset LOCAL_MODELS TAG SIDE
 bash container.sh prepare q2511 q2511_swatch q21 > /dev/null
 [[ $(grep -cx 'data.py q2511' "$HOME/calls") == 1 ]]
 grep -qx 'data.py q21' "$HOME/calls"
@@ -60,8 +65,8 @@ bash container.sh launch q21 > /dev/null
 grep -q 'nproc_per_node=8 check_gpu.py' "$HOME/calls"
 [[ $(grep -c 'worker.py q21 train' "$HOME/calls") == 2 ]]
 for mode in smoke full; do
-  test -s "$ROOT/default/$mode/q21/complete"
-  grep -q "evaluate.py real $ROOT/default/$mode/q21/real" "$HOME/calls"
+  test -s "$ROOT/native/$mode/q21/complete"
+  grep -q "evaluate.py real $ROOT/native/$mode/q21/real" "$HOME/calls"
 done
 bash container.sh launch q21 > /dev/null
 [[ $(grep -c 'worker.py q21 train' "$HOME/calls") == 2 ]]

@@ -13,9 +13,18 @@
 
 旧 FLUX.1-Fill 主实验的 base.yaml 使用 max_pixels=1048576。逐份读取 keep_source_verified 中的训练缓存，4,230 张为 1024×1024，4,113 张为 1200×800。该缓存按清单行号命名。
 
-本目录的 smoke 和 full **均默认 SIDE=512**，这是针对 24 GiB 的保守起点。训练和推理按长边缩小后对齐到 32 的倍数，对应 512×512、512×352。原始数据保持原样。评测把输出缩放回原图尺寸计算指标，缩放无法恢复模型未看到的细节。与旧实验做论文对照时，应另做匹配输入尺寸的比较，并区分训练和推理尺寸。切换 SIDE 需新 TAG，先重新测显存。SIDE=1024 会把横图也缩小，直接设 1200 又会把横图宽度对齐到 1216，均无法精确复刻旧配置。
+训练和推理默认使用 `SIDE=native TAG=native`。SD 1.5、SDXL、Qwen 2511 和 FLUX.1 Kontext 直接使用上述两种尺寸。Qwen 2.1 的宽高需要对齐到 32，横图在右侧补 16 列到 1216×800，方图不变。其他尺寸同样只在右侧或下方补齐。图像和目标图复制边缘，粗掩码补零。补齐区域参与训练，保存预测前裁掉。评测发现原生模式预测尺寸不符会报错。
 
-见 [本机显存与吞吐验证](logs/runtime_verification.md)。
+更新代码后需重新构建对应镜像。旧版 512 的缓存、权重和指标保留在原目录。复现旧流程可显式设置 `SIDE=512 TAG=default`。切换分辨率、卡数或全局批量要换 TAG。原生 smoke 的 Blender 测试在至少两卡时包含方图和横图，full 保持原始评测清单。
+
+三卡预检举例，按需选择镜像。正式八卡训练使用默认配置，勿沿用三卡的 TAG 和全局批量。
+
+```bash
+TAG=native3 GPUS=2,3,4 NPROC=3 GLOBAL_BATCH=3 bash docker.sh local smoke
+TAG=native3 GPUS=2,3,4 NPROC=3 GLOBAL_BATCH=3 bash docker.sh remote smoke
+```
+
+见 [原生尺寸验证](logs/native_verification.md) 和 [旧版 512 吞吐对照](logs/runtime_verification.md)。
 
 ## 给远程 8 卡机器的执行步骤
 
@@ -85,14 +94,14 @@ docker exec partedit-backbones-remote python status.py
 默认值随镜像生效。优先关注每秒训练图片数、同步耗时和剩余显存。下载、等锁、加载、CPU 评测时，GPU 利用率会下降。
 
 - **容量保护**。启动远程任务前要求每卡至少 22 GiB 空闲。每个工作进程的 PyTorch 分配器上限取 CAP_GIB 和启动空闲量减 2 GiB 的较小值，CAP_GIB 默认 21，可设 18 至 21。每步检查整卡占用，读到已用量达到 23 GiB 或剩余量不超过 1 GiB 会停止任务。NCCL、CUDA 上下文和其他进程会占用额外显存，瞬时峰值和外部抢占仍可能导致 OOM。
-- **减少重复计算**。远程 DiT 默认 ADAPTIVE_ACT=1。每次训练或恢复的首步全部使用梯度检查点。后续按各卡实时可用显存逐块判断是否保留激活，ACT_TARGET_GIB 在 Qwen 上默认 17、Kontext 上默认 18，表示前向阶段的软目标，包含模型和优化器。预算还要为反传留至少 3 GiB。接近分配器上限会下调目标。在梯度同步前若因保留激活发生 PyTorch OOM，该卡清空本步梯度并用相同样本和随机种子重试一次，后续回到全部重算。基础模式、加载、通信和优化器异常会直接报错，避免重复更新。ADAPTIVE_ACT=0 可关闭此优化，ACT_OFFLOAD=1 也会关闭它。
-- **减少卡间等待**。默认 SHAPE_BATCH=auto。新建的远程八卡 full 按该数据集元数据 render_batch 区分 square 和 bulk，先按原逻辑打乱和补齐，再优先把同尺寸样本分组，并随机打乱分组。默认 512 长边时，尺寸分别为 512×512 和 512×352。每轮 8,343 条样本加 1 条补齐，仍为 1,043 步。每轮样本集合、全局批量和更新次数不变，样本顺序及每步的随机数对应关系会改变。已有实验从 config.json 恢复原策略。严格复现旧顺序可设 SHAPE_BATCH=0。要让新建本地 SD 对照也使用相同分组，可用新 TAG 并设 SHAPE_BATCH=1。显式改变已保存的分组策略需要新 TAG。
+- **减少重复计算**。原生尺寸下 Qwen 默认 ACT_OFFLOAD=1，将检查点激活卸载到 CPU，需留意主机内存。Kontext 默认使用自适应保留激活。每次训练或恢复的首步全部使用梯度检查点。后续按各卡实时可用显存逐块判断是否保留激活，ACT_TARGET_GIB 在原生模式默认 14，旧数字模式下 Qwen 默认 17、Kontext 默认 18，表示前向阶段的软目标，包含模型和优化器。预算还要为反传留至少 3 GiB。接近分配器上限会下调目标。在梯度同步前若因保留激活发生 PyTorch OOM，该卡清空本步梯度并用相同样本和随机种子重试一次，后续回到全部重算。基础模式、加载、通信和优化器异常会直接报错，避免重复更新。ADAPTIVE_ACT=0 可关闭此优化，ACT_OFFLOAD=1 也会关闭它。
+- **减少卡间等待**。默认 SHAPE_BATCH=auto。新建的远程八卡 full 按该数据集元数据 render_batch 区分 square 和 bulk，先按原逻辑打乱和补齐，再优先把同尺寸样本分组，并随机打乱分组。原图尺寸分别为 1024×1024 和 1200×800。每轮 8,343 条样本加 1 条补齐，仍为 1,043 步。每轮样本集合、全局批量和更新次数不变，样本顺序及每步的随机数对应关系会改变。已有实验从 config.json 恢复原策略。严格复现旧顺序可设 SHAPE_BATCH=0。要让新建本地 SD 对照也使用相同分组，可用新 TAG 并设 SHAPE_BATCH=1。显式改变已保存的分组策略需要新 TAG。
 - **数据及通信**。CPU 预读下一张图，训练预取下一批特征，远程使用页锁定内存。初始广播和梯度同步按约 32 MiB 分组。远程按训练阶段启动时可用主机内存估算 1 至 4 个并发权重加载进程，兼顾容器内存限制。若主机内存偏紧，可用 LOAD_PARALLEL=1。建议把 ROOT 放在本地 NVMe 上，避免八个进程反复读取网络盘。
 - **对照检查**。以下命令分别使用独立的 TAG 比较同样的两步 smoke，第一步包含预热。两步只检查能否运行。正式吞吐应在八卡稳定训练时，结合持续多步的 avg_images_sec 和各卡 sync_ms 判断。
 
 ```bash
-TAG=check_auto bash docker.sh remote smoke q21_swatch
-TAG=check_recompute ADAPTIVE_ACT=0 bash docker.sh remote smoke q21_swatch
+TAG=check_auto bash docker.sh remote smoke kontext
+TAG=check_recompute ADAPTIVE_ACT=0 bash docker.sh remote smoke kontext
 ```
 
 ## 日志、停止和恢复
@@ -110,7 +119,7 @@ bash docker.sh remote start
 容器退出后自动清理，文件保留在宿主机。机器重启后需重新执行 start。status 在独立 CPU 容器内读取快照，AGE 表示距离上次更新的秒数。进程是否存活以 `docker ps` 为准，ETA 只代表当前阶段。
 
 - `$ROOT/logs/` 下 build-*.log 记录构建，*.freeze 记录包版本，container.log 包含设备 UUID、NCCL、准备和队列输出，queue.log 记录训练阶段，gpus.csv 约每 2 秒采集一次可见 GPU 的负载、显存、功率和温度。phases.jsonl 按 session 记录每次切换和上一阶段耗时。phase.json 记录当前阶段、任务序号、下一个任务及错误位置，live.json 保存最新设备快照。每 30 秒输出一次 HEARTBEAT，等待加载时也会显示。
-- `$ROOT/$TAG/{smoke,full}/模型名/` 下 config.json 保存参数。TAG 默认 default。logs/rank*.jsonl 记录每步样本、loss、梯度范数、学习率、吞吐、显存和 ETA，status*.json 为最新快照。GPU 序号是容器内编号，可通过 container.log 的 UUID 映射到物理卡。
+- `$ROOT/$TAG/{smoke,full}/模型名/` 下 config.json 保存参数。原生模式 TAG 默认 native。logs/rank*.jsonl 记录每步样本、loss、梯度范数、学习率、吞吐、显存和 ETA，status*.json 为最新快照。GPU 序号是容器内编号，可通过 container.log 的 UUID 映射到物理卡。
 - 各任务 logs/devices.jsonl 按 UUID 关联 GPU、进程、任务和阶段。训练时同一阶段约一分钟平均利用率低于 70%、显存占用达到 22 GiB 或剩余量低于约 1.5 GiB 会在心跳中提示。样本不足或加载阶段不会触发训练低利用率提示。status 里 avg60 表示同一活动最近 60 秒的采样均值。
 - 每步字段包含等数据 input_wait_ms、前反向 forward_backward_ms、同步 sync_ms、优化器 optimizer_ms、当步 images_sec、含保存等开销的累计 avg_images_sec、保留与重算块数、当步分配与预留峰值。输入等待与 GPU 时间可能重叠。sync_ms 包含等其他卡的时间。遇到长时间低利用率，先看 loading / waiting_for_host_RAM，再看 input_wait_ms 和各卡 sync_ms 是否分化。
 - logs/performance.json 按卡汇总本次调用的加载、排队、保存时间、显存、利用率、耗时中位数和 P95。步耗时统计排除预热首步。另见队列日志 PERF 行。若任务太短没有采到训练利用率，显示 n/a。
@@ -120,12 +129,12 @@ bash docker.sh remote start
 
 ## 对照协议
 
-训练仅用 ZiYu1510/partedit 的 Blender 8,343 个样本，校验 492 条验证集、966 条测试集的文件路径。按 blender150.txt 固定抽取 150 条测试样本并另测 Real-186。data.py 固定 dataset 与 real_bench 版本并校验 tar SHA256。推理不读取目标图或精确掩码像素。512 长边、LoRA rank 32、学习率 1e-4、5 轮、seed 42、30 步推理。所有输出直接评测，评测时按原图尺寸对齐。不同基座的条件接口和量化策略不同，不能把跨基座差异全部归因于颜色条件。
+训练仅用 ZiYu1510/partedit 的 Blender 8,343 个样本，校验 492 条验证集、966 条测试集的文件路径。按 blender150.txt 固定抽取 150 条测试样本并另测 Real-186。data.py 固定 dataset 与 real_bench 版本并校验 tar SHA256。推理不读取目标图或精确掩码像素。原生分辨率、LoRA rank 32、学习率 1e-4、5 轮、seed 42、30 步推理。所有输出直接评测，评测时按原图尺寸对齐。不同基座的条件接口和量化策略不同，不能把跨基座差异全部归因于颜色条件。
 
 | 任务 | 输入 | 主干 |
 |---|---|---|
 | q2511、q2511_swatch | 原图、粗掩码、HEX，后者加第三张色块 | Qwen-Image-Edit-2511，NF4 |
-| q21、q21_swatch | 同上 | Qwen-Image-2.1，BF16 |
+| q21、q21_swatch | 同上 | Qwen-Image-2.1，原生尺寸使用 NF4，旧数字模式为 BF16 |
 | kontext | 粗掩码红色轮廓和 HEX | FLUX.1-Kontext-dev，NF4 |
 | sd15、sdxl | 原生九通道修复，遮挡原图、粗掩码和 HEX | SD1.5、SDXL Inpainting，BF16 |
 

@@ -11,6 +11,8 @@ case "$PROFILE" in
     ;;
   *) echo "Unknown PROFILE=$PROFILE" >&2; exit 2 ;;
 esac
+export SIDE="${SIDE:-native}"
+if [[ $SIDE == native ]]; then export TAG="${TAG:-native}"; fi
 export GLOBAL_BATCH="${GLOBAL_BATCH:-8}"
 if [[ ! $NPROC =~ ^[1-9][0-9]*$ || ! $GLOBAL_BATCH =~ ^[1-9][0-9]*$ ]] || ((GLOBAL_BATCH%NPROC)); then
   echo "GLOBAL_BATCH=$GLOBAL_BATCH must be divisible by NPROC=$NPROC" >&2; exit 2

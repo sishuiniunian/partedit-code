@@ -22,17 +22,43 @@ def paths(key):
     base=Path(os.environ['MODELS'])
     return [base/repo/d for repo,d in SOURCES[key]]
 
+def input_size(row):
+    with Image.open(Path(row['root'])/row['source_image']) as im:
+        return im.size
+
+def native_canvas(dims,job):
+    alignment=32 if job.startswith('q21') else 8 if job.startswith('sd') else 16
+    return tuple((d+alignment-1)//alignment*alignment for d in dims)
+
+def pad_to(image,dims,mask=False):
+    if image.size==dims:return image
+    import numpy as np
+    w,h=image.size
+    return Image.fromarray(np.pad(np.asarray(image),[(0,dims[1]-h),(0,dims[0]-w)]+
+                                  ([] if mask else [(0,0)]), mode='constant' if mask else 'edge'))
+
 def inputs(row, size, job, train):
     def read(k,mode='RGB'):
         with Image.open(Path(row['root'])/row[k]) as im:
             return im.convert(mode)
     src=read('source_image')
     w,h=src.size
-    scale=min(1,size/max(w,h))
-    dims=tuple(max(64,32*round(d*scale/32)) for d in (w,h))
-    src=src.resize(dims,Image.Resampling.LANCZOS)
-    mask=read('coarse_mask','L').resize(dims,Image.Resampling.NEAREST).point(lambda v:255 if v>=128 else 0)
-    target=read('target_image').resize(dims,Image.Resampling.LANCZOS) if train else None
+    mask=read('coarse_mask','L')
+    target=read('target_image') if train else None
+    if size=='native':
+        if mask.size!=src.size or (target is not None and target.size!=src.size):
+            raise ValueError(f"Image and label geometry disagree for {row['sample_id']}")
+        dims=native_canvas(src.size,job)
+        src=pad_to(src,dims)
+        mask=pad_to(mask,dims,True)
+        if train:target=pad_to(target,dims)
+    else:
+        scale=min(1,size/max(w,h))
+        dims=tuple(max(64,32*round(d*scale/32)) for d in (w,h))
+        src=src.resize(dims,Image.Resampling.LANCZOS)
+        mask=mask.resize(dims,Image.Resampling.NEAREST)
+        if train:target=target.resize(dims,Image.Resampling.LANCZOS)
+    mask=mask.point(lambda v:255 if v>=128 else 0)
     hx=row['target_hex']
     rgb=tuple(bytes.fromhex(hx.lstrip('#')))
     if job=='kontext':
@@ -87,6 +113,9 @@ def place(model,rank=0,quant=False,sd=False):
     model.cuda()
     return count
 
+def use_nf4(key):
+    return key in ('kontext','q2511') or (key=='q21' and os.getenv('SIDE','native')=='native')
+
 def ds_load(key,encode,rank):
     from diffsynth.core import ModelConfig
     def config(p):
@@ -131,7 +160,7 @@ def ds_load(key,encode,rank):
             net=getattr(p,name,None)
             if net is not None: place(net)
     else:
-        place(p.dit,rank,quant=key!='q21')
+        place(p.dit,rank,quant=use_nf4(key))
         p.dit.train()
         vae_net=p.vae_decoder if key=='kontext' else p.vae
         if vae_net is not None:

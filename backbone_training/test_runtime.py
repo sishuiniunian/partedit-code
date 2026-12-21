@@ -10,6 +10,42 @@ from performance import summarize, stats
 
 
 class RuntimeTests(unittest.TestCase):
+    def test_precision(self):
+        from unittest.mock import patch
+        from backends import use_nf4
+        for side in ('native','512'):
+            with patch.dict('os.environ', SIDE=side):
+                self.assertEqual(use_nf4('q21'),side=='native')
+                self.assertTrue(use_nf4('q2511'))
+                self.assertTrue(use_nf4('kontext'))
+                self.assertFalse(use_nf4('sdxl'))
+
+    def test_native_images(self):
+        from PIL import Image
+        from backends import inputs, native_canvas
+        self.assertEqual(native_canvas((688,1024),'q21'), (704,1024))
+        self.assertEqual(native_canvas((1024,1024),'q2511'), (1024,1024))
+        with tempfile.TemporaryDirectory() as root:
+            row=dict(root=root, source_image='src.png', target_image='gt.png',
+                     sample_id='case', coarse_mask='mask.png', target_hex='#123456')
+            src=Image.new('RGB',(1200,800),'white')
+            src.putpixel((1199,799),(1,2,3))
+            src.save(Path(root)/'src.png')
+            src.save(Path(root)/'gt.png')
+            Image.new('L',src.size,255).save(Path(root)/'mask.png')
+            for job in ['q21_swatch','q2511','sd15','sdxl','kontext']:
+                _,refs,gt=inputs(row,'native',job,True)
+                self.assertEqual(gt.size,(1216,800) if job=='q21_swatch' else src.size)
+                self.assertEqual(gt.crop((0,0,*src.size)).tobytes(),src.tobytes())
+                self.assertEqual(refs[0].size,gt.size)
+                self.assertEqual(refs[1].getbbox(),(0,0,*src.size))
+                if job=='q21_swatch':
+                    self.assertEqual(refs[0].getpixel((1215,799)),(1,2,3))
+            self.assertEqual(inputs(row,512,'sd15',False)[1][0].size,(512,352))
+            Image.new('L',(600,400)).save(Path(root)/'mask.png')
+            with self.assertRaises(ValueError):
+                inputs(row,'native','sd15',False)
+
     def test_budget(self):
         self.assertEqual(cap_gib(22*GIB,21),20)
         self.assertEqual(cap_gib(48*GIB,21),21)

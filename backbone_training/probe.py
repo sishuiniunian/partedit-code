@@ -6,10 +6,14 @@ from data import rows
 job=sys.argv[1]
 key=job.split('_')[0]
 row=rows('train')[0]
+side=os.getenv('SIDE','native')
+if side=='native' and key.startswith('q'):
+    os.environ.setdefault('ACT_OFFLOAD','1')
+if side!='native':side=int(side)
 def log(msg):print(time.ctime(),msg,torch.cuda.max_memory_reserved()/2**30,flush=True)
 log('cache')
 p=ds_load(key,True,0)
-data,ev=[encode_ds(p,key,inputs(row,512,job,train)) for train in (True,False)]
+data,ev=[encode_ds(p,key,inputs(row,side,job,train)) for train in (True,False)]
 log(list(data))
 del p
 gc.collect()

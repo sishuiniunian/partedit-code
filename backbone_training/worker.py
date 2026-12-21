@@ -8,7 +8,7 @@ from contextlib import contextmanager
 import torch
 import torch.distributed as dist
 from safetensors.torch import save_file
-from backends import SD,ds_load,encode_ds,inputs,infer_ds,loss_ds,JOBS
+from backends import input_size,native_canvas,use_nf4,SD,ds_load,encode_ds,inputs,infer_ds,loss_ds,JOBS
 from data import rows
 
 rank=int(os.getenv('LOCAL_RANK',0))
@@ -20,9 +20,12 @@ sd=key.startswith('sd')
 run=Path(os.environ['RUN'])
 logdir=run/'logs'
 logdir.mkdir(exist_ok=True,parents=True)
-size=int(os.getenv('SIDE','512'))
+size=os.getenv('SIDE','native')
+if size!='native':size=int(size)
+if size=='native' and key in ('q2511','q21'):
+    os.environ.setdefault('ACT_OFFLOAD','1')
 epochs=int(os.getenv('EPOCHS',5))
-if size<256 or size%32: raise ValueError('SIDE must be a multiple of 32 >=256')
+if size!='native' and (size<256 or size%32): raise ValueError('SIDE must be a multiple of 32 >=256')
 steps=int(os.getenv('STEPS',30))
 batch=int(os.getenv('GLOBAL_BATCH',8))
 limit=int(os.getenv('LIMIT',0))
@@ -38,7 +41,7 @@ device_uuid=None
 cap=0
 
 cfg=dict(job=job,side=size,epochs=epochs,steps=steps,global_batch=batch,world=world,seed=seed,rank=lorank,
-         lr=lr,limit=limit,train_limit=int(os.getenv('TRAIN_LIMIT',limit)),precision='NF4' if key in ('kontext','q2511') else 'BF16',
+         lr=lr,limit=limit,train_limit=int(os.getenv('TRAIN_LIMIT',limit)),precision='NF4' if use_nf4(key) else 'BF16',
          act_offload='1' if (os.getenv('ACT_OFFLOAD')=='1') else '0',models=os.environ['MODELS'],protocol=1)
 
 def sampling_config():
@@ -215,7 +218,7 @@ def train(parts):
     policy=None
     blocks=0
     if not sd and cfg['act_offload']=='0' and os.getenv('ADAPTIVE_ACT','1')=='1':
-        policy=ActivationBudget(cap,float(os.getenv('ACT_TARGET_GIB',18 if key=='kontext' else 17)))
+        policy=ActivationBudget(cap,float(os.getenv('ACT_TARGET_GIB',14 if size=='native' else 18 if key=='kontext' else 17)))
         blocks=policy.install(p.dit,key)
     log('ready',parameters=sum(v.numel() for v in params),layers=len(params)//2,
         blocks=blocks,adaptive=bool(policy),activation_target_GiB=policy.target if policy else 0,
@@ -359,9 +362,14 @@ def train(parts):
             check_device(*torch.cuda.mem_get_info())
             data=move(read(cache(split,r)),'cuda')
             img=p.infer(data,steps) if sd else infer_ds(p,key,data,steps)
+            if size=='native':
+                original=input_size(r)
+                if img.size!=native_canvas(original,job):
+                    raise ValueError(f"Unexpected output canvas {img.size} for {original}, {job}")
+                if img.size!=original:img=img.crop((0,0,*original))
             img.save(file.with_suffix('.tmp'),format='PNG')
             file.with_suffix('.tmp').replace(file)
-            progress('predict',i,len(tasks),t,split=split,id=r['sample_id'])
+            progress('predict',i,len(tasks),t,split=split,id=r['sample_id'],output_size=img.size)
     if world>1:dist.destroy_process_group()
 
 def main():
