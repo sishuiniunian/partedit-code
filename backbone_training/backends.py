@@ -11,13 +11,12 @@ F = 'black-forest-labs/FLUX'
 SOURCES = {
     'q2511': [(Q+'-Edit-2511','transformer'),(Q,'text_encoder'),(Q,'vae'),(Q,'tokenizer'),(Q+'-Edit','processor')],
     'q21': [(Q+'-2.1',d) for d in ('transformer','text_encoder','vae','processor')],
-    'flux2': [(F+'.2-dev',d) for d in ('transformer','text_encoder','vae','tokenizer')],
     'kontext': [(F+'.1-Kontext-dev','flux1-kontext-dev.safetensors'),(F+'.1-dev','text_encoder'),
                 (F+'.1-dev','text_encoder_2'),(F+'.1-dev','ae.safetensors'),(F+'.1-dev','tokenizer'),(F+'.1-dev','tokenizer_2')],
     'sd15': [('stable-diffusion-v1-5/stable-diffusion-inpainting','')],
     'sdxl': [('diffusers/stable-diffusion-xl-1.0-inpainting-0.1','')],
 }
-JOBS = ['q2511','q2511_swatch','sdxl','kontext','sd15','q21','q21_swatch','flux2','flux2_swatch']
+JOBS = ['q2511','q2511_swatch','sdxl','kontext','sd15','q21','q21_swatch']
 
 def paths(key):
     base=Path(os.environ['MODELS'])
@@ -52,51 +51,6 @@ def inputs(row, size, job, train):
     return prompt,refs,target
 
 
-class _OffloadMatMul4bit(torch.autograd.Function):
-    """Zero-VRAM-retention NF4 matmul: never stashes GPU weight tensors on ctx across checkpointed blocks."""
-    @staticmethod
-    def forward(ctx, x, w_cpu, bias, qstate):
-        import bitsandbytes.functional as bnbF
-        w_gpu = w_cpu.to(x.device, non_blocking=True)
-        W = bnbF.dequantize_4bit(w_gpu, qstate).to(BF)
-        del w_gpu
-        out = nn.functional.linear(x.to(BF), W, None if bias is None else bias.to(BF))
-        del W
-        ctx.w_cpu = w_cpu
-        ctx.qstate = qstate
-        ctx.in_dtype = x.dtype
-        return out.to(x.dtype)
-
-    @staticmethod
-    def backward(ctx, grad_out):
-        import bitsandbytes.functional as bnbF
-        w_gpu = ctx.w_cpu.to(grad_out.device, non_blocking=True)
-        W = bnbF.dequantize_4bit(w_gpu, ctx.qstate).to(BF)
-        del w_gpu
-        grad_x = torch.matmul(grad_out.to(BF), W)
-        del W
-        return grad_x.to(ctx.in_dtype), None, None, None
-
-class Offload4bit(nn.Module):
-    """Keep huge frozen NF4 packed weights in pinned host RAM; stream to CUDA per call."""
-    def __init__(self, lin4):
-        super().__init__()
-        self.w_cpu = lin4.weight.data.cpu().pin_memory()
-        self.qstate = lin4.weight.quant_state
-        self.bias = lin4.bias
-        self.in_features = lin4.in_features
-        self.out_features = lin4.out_features
-        del lin4.weight
-    def forward(self, x):
-        if torch.is_grad_enabled() and x.requires_grad:
-            return _OffloadMatMul4bit.apply(x, self.w_cpu, self.bias, self.qstate)
-        import bitsandbytes.functional as bnbF
-        w_gpu = self.w_cpu.to(x.device, non_blocking=True)
-        W = bnbF.dequantize_4bit(w_gpu, self.qstate).to(BF)
-        del w_gpu
-        out = nn.functional.linear(x.to(BF), W, None if self.bias is None else self.bias.to(BF))
-        return out.to(x.dtype)
-
 class Adapter(nn.Module):
     def __init__(self,base,r):
         super().__init__()
@@ -108,7 +62,7 @@ class Adapter(nn.Module):
         out=self.base(x)
         return out+self.up(self.down(x.float())).to(out.dtype)
 
-def place(model,rank=0,quant=False,sd=False,offload_big=False):
+def place(model,rank=0,quant=False,sd=False):
     """Move a single layer at a time. Only frozen linear weights use NF4."""
     model.requires_grad_(False).eval()
     targets=('to_q','to_k','to_v','to_out.0','add_q_proj','add_k_proj','add_v_proj','to_qkv_mlp','a_to_qkv','b_to_qkv','a_to_out','b_to_out','proj_out')
@@ -124,8 +78,6 @@ def place(model,rank=0,quant=False,sd=False,offload_big=False):
                 compute_dtype=BF,compress_statistics=True,quant_type='nf4')
             new.load_state_dict(layer.state_dict())
             new.requires_grad_(False).cuda()
-            if offload_big and layer.weight.numel() >= 80_000_000:
-                new = Offload4bit(new)
         if rank and (sd or 'blocks.' in name) and name.endswith(targets):
             new=Adapter(new,rank)
             count+=1
@@ -161,18 +113,13 @@ def ds_load(key,encode,rank):
             from diffsynth.pipelines.qwen_image_21 import QwenImage21Pipeline as Pipe
             args.update(processor_config=folder(paths_[3]))
         else:
-            from diffsynth.pipelines.flux2_image import Flux2ImagePipeline as Pipe
-            args.update(tokenizer_config=folder(paths_[3]))
+            raise ValueError(key)
         files=paths_[1:3] if encode else [paths_[0],paths_[2]]
     p=Pipe.from_pretrained(device='cpu',torch_dtype=BF,model_configs=[config(f) for f in files],**args)
     p.device='cuda'
     p.device_type='cuda'
     p.scheduler.set_timesteps(1000,training=True)
     if encode:
-        if key=="flux2":
-            # Upstream positional wrapper predates Transformers 5. Use the parent keyword API.
-            from transformers import Mistral3ForConditionalGeneration
-            p.text_encoder.forward=Mistral3ForConditionalGeneration.forward.__get__(p.text_encoder)
         if key=='kontext':
             from diffsynth.models.flux_dit import FluxDiT
             class Geometry:
@@ -182,9 +129,9 @@ def ds_load(key,encode,rank):
             p.dit=Geometry()
         for name in ('vae','vae_encoder','text_encoder','text_encoder_1','text_encoder_2'):
             net=getattr(p,name,None)
-            if net is not None: place(net,quant=key=='flux2' and name=='text_encoder')
+            if net is not None: place(net)
     else:
-        place(p.dit,rank,quant=key!='q21',offload_big=(key=='flux2'))
+        place(p.dit,rank,quant=key!='q21')
         p.dit.train()
         vae_net=p.vae_decoder if key=='kontext' else p.vae
         if vae_net is not None:
@@ -220,7 +167,7 @@ def encode_ds(p,key,example):
 
 def loss_ds(p,data,key=''):
     from diffsynth.diffusion.loss import FlowMatchSFTLoss
-    offload=(key=='flux2') or (os.getenv('ACT_OFFLOAD')=='1')
+    offload=(os.getenv('ACT_OFFLOAD')=='1')
     return FlowMatchSFTLoss(p,**data,use_gradient_checkpointing=True,
             use_gradient_checkpointing_offload=offload)
 
@@ -237,7 +184,6 @@ def infer_ds(p,key,data,steps):
         data['latents']=p.step(p.scheduler,progress_id=i,noise_pred=pred,**data)
     x=data['latents']
     if key=='kontext': image=p.vae_decoder(x,device='cuda')
-    elif key=='flux2': image=p.vae.decode(x.transpose(1,2).reshape(1,-1,h//16,w//16))
     elif key=='q2511': image=p.vae.decode(x,device='cuda')
     else: image=p.vae.decode(x)
     return p.vae_output_to_image(image).convert('RGB')

@@ -4,7 +4,7 @@ from __future__ import annotations
 import csv, json, os, time
 from pathlib import Path
 
-root = Path(os.environ.get("ROOT", Path.home() / "partedit_base_runs"))
+root = Path(os.environ.get("ROOT", Path.home() / ("partedit_sd_runs" if os.getenv("PROFILE")=="local" else "partedit_base_runs")))
 now = time.time()
 
 print(f"=== ROOT: {root} ===")
@@ -46,7 +46,7 @@ if metrics_csv.exists():
     for r in rows:
         print(
             f"  {r.get('run',''):<26} {r.get('split',''):<4} N={r.get('N','?'):>3} | "
-            f"BG={float(r['BG-PSNR']):5.2f} Bnd={float(r['Boundary-dE']):5.2f} | "
+            f"BG={float(r['BG-PSNR']):5.2f} BGdE={float(r['BG-dE00']):5.2f} Bnd={float(r['Boundary-dE']):5.2f} | "
             f"Tgt={float(r['Target-dE']):5.2f} (<5:{float(r['Target_lt5_pct']):4.1f}%) "
             f"Cov10={float(r['GT-Cov@10']):5.1f}% InPSNR={float(r['In-PSNR']):5.2f} | "
             f"rL={float(r['Shading_r_L']):.4f} Grad={float(r['Grad-Sim']):.4f}"

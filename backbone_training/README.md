@@ -1,149 +1,72 @@
-# Part-Edit 基础模型统一微调与评测套件（8×RTX 4090 24GB 专用）
+# Part-Edit 基座微调与评测
 
-本目录用于将 **Part-Edit 的 3D 合成训练集（8,343 样本）** 公平微调到各开源基础图像编辑/修复模型上，并统一在 **Blender-150（3D）** 与 **Real-186（真实照片 Zero-Shot）** 上以**纯 Raw 直出 + 8 项无黑盒指标**完成全自动评测（对应 `PART_EDIT_README.md §3`）。
+只训练原生编辑基座的 LoRA。两台机器分别运行自己的队列。FLUX.2 已停用，不会下载权重，也不能通过任务名启动。既往测试记录保留在本地。
 
-> **设计目标**：给远端 **8×RTX 4090（24 GB）** 机器上的工程师或 AI 代理做到**零心智负担、一键拉起、严格不超 24 GB 显存、高 GPU 利用率、随时可查细粒度进度、中断后原地断点续训**。
+| 机器 | 命令 | 顺序 | 产物根目录 |
+|---|---|---|---|
+| 远程 8 × 4090 24GB | `bash launch.sh` | q2511、q2511_swatch、q21、q21_swatch、kontext | ~/partedit_base_runs |
+| 本地 2 卡 | `CUDA_VISIBLE_DEVICES=2,4 bash local_sd.sh` | sd15、sdxl | ~/partedit_sd_runs |
 
----
+每个任务先跑小规模 smoke。通过后自动开始 full，跑完两套评测后再启动下一项。入口拒绝跨队列的任务名。两台机器分别使用独立的锁、日志、环境和结果表。未排入 Color Token 消融、数据规模实验或公开集测试。
 
-## 1. 一键上手（8×RTX 4090 24GB 标准流程）
+## 远程 8 卡操作
 
-### 步骤 1：克隆代码并安装环境
+需要 Linux、Git、Python 3.11（含 venv）、支持 CUDA 12.4 的驱动和足够的主机内存、磁盘空间。建议用本机 SSD 存放 ROOT。确认 8 张卡空闲，并让当前 shell 的 HF_TOKEN 有权访问数据及 black-forest-labs/FLUX.1-Kontext-dev 和 FLUX.1-dev。不要把令牌写入代码或日志。
+
 ```bash
-git clone -b backbone-training git@github.com:sishuiniunian/partedit-code.git
-# 或 HTTPS：git clone -b backbone-training https://github.com/sishuiniunian/partedit-code.git
+git clone -b backbone-training https://github.com/sishuiniunian/partedit-code.git
 cd partedit-code/backbone_training
-
-# 自动创建两个隔离虚拟环境：$ROOT/env (DiffSynth + Qwen/FLUX + NF4) 与 $ROOT/sd (Diffusers + SD1.5/SDXL)
-export ROOT="${ROOT:-$HOME/partedit_base_runs}"
-bash setup.sh
-```
-
-### 步骤 2：配置 HuggingFace 下载（数据公开，部分 FLUX 权重需 Token）
-- **数据集**（自动从公开仓库 `ZiYu1510/partedit` 拉取并做 SHA256 校验，**无需 Token**）：
-  - 3D Blender 数据集（`dataset/`，固定版本 `17355762e8db956b2e355c728c0791795813098f`）：train `8,343` / val `492` / test `966` / `b150` `150`
-  - Real-186 真实照片集（`real_bench/`，固定版本 `40f4768187755b79e3dd729ce4dea0299db5469b`）：`186` 例
-- **公开模型**（无需 Token，直接下载）：
-  - `Qwen/Qwen-Image-Edit-2511`、`Qwen/Qwen-Image`、`Qwen/Qwen-Image-Edit`（`q2511`, `q2511_swatch`）
-  - `Qwen/Qwen-Image-2.1`（`q21`, `q21_swatch`）
-  - `stable-diffusion-v1-5/stable-diffusion-inpainting`（`sd15`）
-  - `diffusers/stable-diffusion-xl-1.0-inpainting-0.1`（`sdxl`）
-- **门控模型**（需提前在 HuggingFace 同意协议并设置 `HF_TOKEN`）：
-  - `black-forest-labs/FLUX.1-Kontext-dev` + `black-forest-labs/FLUX.1-dev`（`kontext`）
-  - `black-forest-labs/FLUX.2-dev`（`flux2`, `flux2_swatch`）
-
-```bash
-# 如需代理或国内镜像，按机器实际情况配置：
-# export HF_ENDPOINT=https://hf-mirror.com
-# 如要跑 kontext / flux2，请先导出有权限的 HF Token：
-# export HF_TOKEN=hf_xxxxxxxxxxxxxxxxx
-```
-
-### 步骤 3：后台一键运行（每个模型自动先跑 smoke 自检，通过后立即跑 full 5-Epoch 全量）
-```bash
+export ROOT="$HOME/partedit_base_runs"
 mkdir -p "$ROOT/logs"
-
-# 方案 A：跑全部 9 个基础模型任务（含门控 FLUX）
-nohup bash launch.sh > "$ROOT/logs/nohup.out" 2>&1 &
-
-# 方案 B：如果暂未配置 FLUX HF_TOKEN，先一键跑完 6 个完全公开免 Token 模型
-nohup bash launch.sh q2511 q2511_swatch sdxl sd15 q21 q21_swatch > "$ROOT/logs/nohup.out" 2>&1 &
-
-# 方案 C：仅跑单个指定模型（先 smoke 再 full）
-nohup bash launch.sh q2511 > "$ROOT/logs/nohup.out" 2>&1 &
+PLAN_ONLY=1 bash launch.sh
+nohup bash launch.sh >> "$ROOT/logs/nohup.out" 2>&1 </dev/null &
 ```
 
-> **支持任意数量 GPU（默认 8 卡）**：若只用 4 张卡，执行前加 `NPROC=4 CUDA_VISIBLE_DEVICES=0,1,2,3`（需保证 `GLOBAL_BATCH` 能被 `NPROC` 整除，默认 `GLOBAL_BATCH=8` 支持 1/2/4/8 卡）。
+已有同分支仓库可执行 `git pull --ff-only`。没有 Kontext 权限时可先运行 `bash launch.sh q2511 q2511_swatch q21 q21_swatch`，获权后单独运行 `bash launch.sh kontext`。若只想预检，用 `bash setup.sh && bash run.sh smoke q2511`。远程只安装 DiffSynth 相关环境，脚本不需要远程安装 SD 环境。
 
----
+## 本地 SD
 
-## 2. 9 个基础模型任务与 24GB 显存安全保障
+本地入口优先复用 lab-59 已有的 Blender、Real-186、~/partedit_probe/models 及 flux-fill 和 qwen-image-edit 两个 Python 环境。后者仅供读取数据、评测及汇总，无需再下载 Qwen。其他机器缺少这些资源时按需创建 SD 环境与下载数据、模型。可覆盖 BLENDER、REAL、MODELS、SDPY、QPY。
 
-所有模型均严格遵循相同微调与评测协议：**仅使用 `coarse_mask`（推理/训练绝不泄露 `exact_mask` 或测试真图）**、LoRA `rank=32`、`lr=1e-4`、`weight_decay=0.01`、`GLOBAL_BATCH=8`、`5 epochs`、`SIDE=512`、`30 steps` 推理、纯 Raw 直出零后处理。
-
-| 任务名 (`job`) | 基础模型 | 条件注入方式 | 冻结主干精度 | 24GB 显存优化 | 本地 21 GiB 上限实测峰值 |
-| :--- | :--- | :--- | :---: | :--- | :---: |
-| `sd15` | `stable-diffusion-inpainting` | 原生 9 通道 mask + 文本 HEX | BF16 | 训练期 VAE 留 CPU | 编码 `0.75 GiB` / 训练 `2.29 GiB` ✅ |
-| `sdxl` | `sdxl-1.0-inpainting-0.1` | 原生 9 通道 mask + 文本 HEX | BF16 | 训练期 VAE 留 CPU | 编码 `2.54 GiB` / 训练 `6.47 GiB` ✅ |
-| `kontext` | `FLUX.1-Kontext-dev` | 原图红框粗 mask + 文本 HEX | NF4 QLoRA | 离线缓存 + VAE 留 CPU | 编码 `9.76 GiB` / 训练 `8.33 GiB` ✅ |
-| `q2511` | `Qwen-Image-Edit-2511` | 双图 `[src, mask]` + 文本 HEX | NF4 QLoRA | 离线缓存 + VAE 留 CPU | 编码 `16.24 GiB` / 训练 `13.43 GiB` ✅ |
-| `q2511_swatch` | `Qwen-Image-Edit-2511` | 三图 `[src, mask, 256px 色块]` + HEX | NF4 QLoRA | 离线缓存 + VAE 留 CPU | 编码 `16.27 GiB` / 训练 `13.70 GiB` ✅ |
-| `q21` | `Qwen-Image-2.1` | 双图 `[src, mask]` + 文本 HEX | BF16 | 离线缓存 + VAE 留 CPU | 编码 `17.61 GiB` / 训练 `15.72 GiB` ✅ |
-| `q21_swatch` | `Qwen-Image-2.1` | 三图 `[src, mask, 256px 色块]` + HEX | BF16 | 离线缓存 + VAE 留 CPU | 编码 `17.85 GiB` / 训练 `16.37 GiB` ✅ |
-| `flux2` | `FLUX.2-dev` (32B) | 双图 `[src, mask]` + 文本 HEX | NF4 + `_OffloadMatMul4bit` | 大层锁页零滞留流式卸载 + 激活卸载 | 编码 `15.17 GiB` / 训练 `8.60 GiB` ✅ |
-| `flux2_swatch` | `FLUX.2-dev` (32B) | 三图 `[src, mask, 256px 色块]` + HEX | NF4 + `_OffloadMatMul4bit` | 大层锁页零滞留流式卸载 + 激活卸载 | 编码 `15.17 GiB` / 训练 `8.82 GiB` ✅ |
-
-### 关键显存与吞吐工程保障
-1. **严格 24GB 安全线**：每个 rank 启动时通过 `torch.cuda.set_per_process_memory_fraction` 强制限制在 `CAP_GIB=21` GiB 以内；同时每 25 步采样 `nvidia-smi`，超过 `23 GiB` 自动报警中止，杜绝 OOM 拖垮整机。
-2. **两阶段解耦 + 异步预取保高 GPU 利用率**：
-   - `encode` 阶段：多卡分片预先编码文本与图像潜变量到磁盘 `.pt`，彻底释放庞大的文本编码器（T5 / Qwen2.5-VL / Mistral-3）；
-   - `train` 阶段：仅主干 DiT/UNet 常驻 GPU（VAE 留在 CPU，推理前再上卡），配合后台 `ThreadPoolExecutor` 异步预取下一 batch 的 `.pt` 缓存，消除磁盘读停顿；仅同步小体量 LoRA 梯度（`sync_grad`）。
-3. **串行加载防主机内存爆掉**：通过 `load*.lock` 控制同时将权重加载进主机 RAM 的进程数（默认 `LOAD_PARALLEL=1`，主机内存充裕如 `>= 512 GB` 时可设 `LOAD_PARALLEL=2` 加快启动）。
-
----
-
-## 3. 详细日志、进度查看与断点续训
-
-所有运行日志与产物默认写入 `$ROOT`（默认 `~/partedit_base_runs`，不污染 Git 仓库）：
-
-```text
-$ROOT/
-├── all_metrics.csv                      # 所有已完成任务的 8 项指标自动汇总总表
-├── logs/
-│   ├── install.log                      # setup.sh 安装日志 + env.freeze / sd.freeze
-│   ├── queue.log                        # 队列总调度日志（含每个模型阶段时间戳）
-│   └── gpus.csv                         # 每 10 秒全卡硬件遥测（显存/GPU利用率/功耗/温度）
-└── <TAG>/                               # 默认 default
-    ├── smoke/<job>/                     # 预检输出
-    └── full/<job>/                      # 全量 5-Epoch 输出
-        ├── config.json                  # 不可变运行配置锁（防参数混跑）
-        ├── cache/{train,b150,real}/*.pt # 离线编码缓存（存在自动跳过）
-        ├── latest.pt                    # 最新断点（含 LoRA 权重 + AdamW 状态 + step）
-        ├── ep1.safetensors .. ep5.safetensors
-        ├── b150/{cases.csv,summary.csv,*.png}
-        ├── real/{cases.csv,summary.csv,*.png}
-        ├── complete                     # 任务完成标记（存在则 launch.sh 自动跳过）
-        └── logs/
-            ├── encode.log / train.log / eval.log
-            ├── rank0.jsonl .. rank7.jsonl  # 每步完整 JSONL 日志
-            └── status0.json .. status7.json # 原子更新的最新状态快照
-```
-
-### 常用监控命令
 ```bash
-# 1. 一键查看所有卡实时进度、ETA、loss、grad_norm、峰值显存 + 已完成指标总表
-ROOT=~/partedit_base_runs python3 status.py
-
-# 2. 实时盯总队列日志
-tail -f ~/partedit_base_runs/logs/queue.log
-
-# 3. 查看单卡 JSONL 详细步日志（每步含 loss / grad_norm / lr / seconds / images_sec / peak_MiB）
-tail -f ~/partedit_base_runs/default/full/q2511/logs/rank0.jsonl
-
-# 4. 查看全卡利用率与功耗历史
-tail -n 16 ~/partedit_base_runs/logs/gpus.csv
+PLAN_ONLY=1 bash local_sd.sh
+nvidia-smi
+# 先检查是否已有队列，避免重复启动。卡号按机器实际空闲情况选择。
+export ROOT="$HOME/partedit_sd_runs"
+mkdir -p "$ROOT/logs"
+CUDA_VISIBLE_DEVICES=2,4 nohup bash local_sd.sh >> "$ROOT/logs/nohup.out" 2>&1 </dev/null &
 ```
 
-### 断点续训（直接重跑同一命令即可）
-- **编码中断**：已生成的 `cache/<split>/<id>.pt` 自动跳过；
-- **训练中断**：自动检测 `latest.pt`，恢复 LoRA 权重、`fused=True` AdamW 优化器状态及 `step` 继续训练，随机种子与样本顺序完全确定性复现；
-- **推理中断**：已生成的 `<split>/<id>.png` 自动跳过；
-- **整队列中断**：重新执行 `nohup bash launch.sh ... &`，带 `complete` 标记的任务自动跳过。
+指定一个模型可用 `CUDA_VISIBLE_DEVICES=2,4 bash local_sd.sh sdxl`。单卡可设 NPROC=1。全局批量默认 8，2 卡时每卡累积 4 次，8 卡时每卡 1 次。NPROC 必须整除 GLOBAL_BATCH。不同实验改用不同 TAG，恢复同一任务时保持配置与数据不变。
 
----
+## 进度与中断恢复
 
-## 4. 评测指标（8 项纯 Raw 统一口径，与 `PART_EDIT_README.md §3` 逐位一致）
+```bash
+# 本地
+PROFILE=local python3 status.py
+tail -f ~/partedit_sd_runs/logs/queue.log
+# 远程
+python3 status.py
+tail -f ~/partedit_base_runs/logs/queue.log
+```
 
-| 区域 | 指标 | 说明 |
-| :--- | :--- | :--- |
-| **Mask 外面** | `BG-PSNR` ↑ / `BG-dE00` ↓ | 非目标区（$1 - M_{\text{gt}}$）相对原图的 RGB PSNR 与平均 CIEDE2000 色差 |
-| | `Boundary-dE` ↓ | $M_{\text{gt}}$ 外扩 15px 紧邻环带的平均 CIEDE2000 色差（衡量边缘溢色） |
-| **Mask 里面（颜色）** | `Target-dE` ↓ / `Target_lt5_pct` ↑ | 各向异性 MeanShift 漫反射主色色差与 $\Delta E_{00}<5$ 达标率 |
-| | `GT-Cov@10` ↑ / `In-PSNR` ↑ | 统一对照期望真图 `target_image` 的像素级 $\Delta E_{00}<10$ 覆盖率与内部 RGB PSNR |
-| **Mask 里面（光影）** | `Shading_r_L` ↑ / `Grad-Sim` ↑ | Mask 内明度 $L^*$ Pearson 相关系数与内缩 1px 后 Sobel 梯度余弦相似度 |
+设置了自定义 ROOT 时，以上脚本和日志路径均使用该目录。status 的 GPU 是进程内序号，物理卡映射见 queue.log 的 START 行。ETA 仅代表当前阶段。预检的数值不能用于论文比较。
 
----
+- `$ROOT/logs/` 记录安装、队列、故障和每 10 秒的全机 GPU 遥测。卡间共享时注意排除其他任务。
+- `$ROOT/$TAG/{smoke,full}/模型名/` 下的 config.json 保存参数。TAG 默认为 default。logs/rank*.jsonl 含训练样本、每步 loss、梯度范数、学习率、吞吐、显存和 ETA，status*.json 为最新快照。
+- 训练时保存 latest.pt 和每轮 ep*.safetensors。编码缓存和预测文件按样本跳过，重跑同一启动命令从最近断点续训。只有全部评测完成才会写 complete。每轮最后一个批次会从打乱后的开头补足。
+- b150、real 分别保存 PNG、cases.csv、summary.csv。全局 all_metrics.csv 的 run 列区分 smoke 与 full。只汇报 full。
+- 如发生 OOM，先检查是否有其他进程。对 DiT 可用新的 TAG 和 ACT_OFFLOAD=1 预检。调整 SIDE 会改变比较条件。CAP_GIB 默认 21，只约束 PyTorch 分配器。采样超过 23 GiB 会报错，无法保证两次采样之间的整卡峰值。用真实 8 卡预检和长任务日志评估吞吐及显存。
 
-## 5. 本机验证记录
+## 对照协议
 
-脱敏验证摘要保存在 `logs/local_verification_summary.md`（在 `lab-59` RTX 4090 上以 `CAP_GIB=21` 实测通过单卡 21 GiB 显存压测、多卡 DDP 梯度同步、中断后 `latest.pt` 断点续训与 8 项评测一致性核对）。
+训练仅用 ZiYu1510/partedit 的 Blender 8,343 个样本，校验 492 条验证集、966 条测试集的文件路径。按 blender150.txt 固定抽取 150 条测试样本并另测 Real-186。data.py 固定 dataset 与 real_bench 版本并校验 tar SHA256。推理不读取目标图或精确掩码像素。512 长边、LoRA rank 32、学习率 1e-4、5 轮、seed 42、30 步推理。所有输出直接评测，评测时按原图尺寸对齐。不同基座的条件接口和量化策略不同，不能把跨基座差异全部归因于颜色条件。
+
+| 任务 | 输入 | 主干 |
+|---|---|---|
+| q2511、q2511_swatch | 原图、粗掩码、HEX，后者加第三张色块 | Qwen-Image-Edit-2511，NF4 |
+| q21、q21_swatch | 同上 | Qwen-Image-2.1，BF16 |
+| kontext | 粗掩码红色轮廓和 HEX | FLUX.1-Kontext-dev，NF4 |
+| sd15、sdxl | 原生九通道修复，遮挡原图、粗掩码和 HEX | SD1.5、SDXL Inpainting，BF16 |
+
+按 PART_EDIT_README §3 计算 BG-PSNR、BG-dE00、Boundary-dE（外环 15px）、Target-dE（附 <5 比例）、GT-Cov@10、In-PSNR、Shading_r_L、Grad-Sim。3D 主色参考渲染目标，真实照片主色参考指定 HEX。两套 GT-Cov@10 和 In-PSNR 都对照 target_image。退化样本的无定义指标排除并标注有效计数。预检证据见 logs/local_verification_summary.md。

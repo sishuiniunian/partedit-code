@@ -31,8 +31,8 @@ lr=float(os.getenv('LR','0.0001'))
 splits=['train','b150','real']
 start=time.monotonic()
 cfg=dict(job=job,side=size,epochs=epochs,steps=steps,global_batch=batch,world=world,seed=seed,rank=lorank,
-         lr=lr,limit=limit,train_limit=int(os.getenv('TRAIN_LIMIT',limit)),precision='NF4' if key in ('kontext','q2511','flux2') else 'BF16',
-         act_offload='1' if (key=='flux2' or os.getenv('ACT_OFFLOAD')=='1') else '0',models=os.environ['MODELS'],protocol=1)
+         lr=lr,limit=limit,train_limit=int(os.getenv('TRAIN_LIMIT',limit)),precision='NF4' if key in ('kontext','q2511') else 'BF16',
+         act_offload='1' if (os.getenv('ACT_OFFLOAD')=='1') else '0',models=os.environ['MODELS'],protocol=1)
 
 def log(event,**info):
     line=dict(time=datetime.datetime.now().astimezone().isoformat(timespec='seconds'),elapsed=round(time.monotonic()-start,2),
@@ -64,7 +64,7 @@ def sample_gpu():
         log('telemetry_warning',message=str(exc))
 
 def progress(event,i,n,t0,**kw):
-    if rank==0 and (i==1 or i%int(os.getenv('GPU_LOG_EVERY','25'))==0): sample_gpu()
+    if (i==1 or i%int(os.getenv('GPU_LOG_EVERY','25'))==0): sample_gpu()
     rate=i/max(time.monotonic()-t0,1e-6)
     log(event,done=i,total=n,percent=round(i*100/n,2),per_second=round(rate,4),eta_minutes=round((n-i)/rate/60,2),**kw)
 
