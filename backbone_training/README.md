@@ -1,5 +1,7 @@
 # Part-Edit 基座微调与评测 · Docker
 
+> 已申请到八卡环境时直接使用 [八卡下载与启动 README](README_8GPU.md)，无需 Docker。
+
 **这次只跑原生编辑基座 LoRA。** 使用本目录的 [Dockerfile](Dockerfile)，从仓库根目录构建。仓库根目录原有的 Dockerfile 和 run_all.sh 用于之前的 FLUX.1-Fill 实验。请保留整个仓库，远程镜像会读取根目录的 requirements.txt 和 vendor/DiffSynth-Studio。
 
 | 机器 | 镜像 | 默认队列 | 宿主机默认 ROOT |
