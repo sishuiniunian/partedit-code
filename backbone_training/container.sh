@@ -13,11 +13,11 @@ case "$action" in
   *) echo 'Expected plan, status, check, prepare, smoke, launch, bash or python' >&2; exit 2 ;;
 esac
 
-if [[ ${PARTEDIT_CONTAINER:-} != 1 ]]; then
+if [[ ${PARTEDIT_CONTAINER:-} != 1 && ${PARTEDIT_DIRECT:-} != 1 ]]; then
   echo 'Use bash docker.sh on the host' >&2
   exit 2
 fi
-mkdir -p "$HOME" "$ROOT/logs" "$HF_HOME"
+mkdir -p "$ROOT/logs" "$HF_HOME"
 exec > >(tee -a "$ROOT/logs/container.log") 2>&1
 echo "$(date -Is) action=$action profile=$PROFILE jobs=${jobs[*]} nproc=$NPROC devices=${NVIDIA_VISIBLE_DEVICES:-all} tag=${TAG:-default}"
 df -h "$ROOT" /dev/shm

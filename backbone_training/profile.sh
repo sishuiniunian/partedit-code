@@ -2,7 +2,7 @@
 export PROFILE="${PROFILE:-remote}"
 case "$PROFILE" in
   remote)
-    defaults=(q2511 q2511_swatch q21 q21_swatch kontext)
+    defaults=(q21 q21_swatch q2511 q2511_swatch kontext)
     export ROOT="${ROOT:-$HOME/partedit_base_runs}" NPROC="${NPROC:-8}"
     ;;
   local)

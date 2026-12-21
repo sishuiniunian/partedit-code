@@ -1,9 +1,29 @@
 """Download immutable data bundles, or reuse a verified local tree."""
-import os,json,hashlib,tarfile,shutil
+import os,json,hashlib,tarfile,shutil,time
 from pathlib import Path
 ROOT=Path(os.environ.get('DATA','data'))
 BUNDLES={'blender':('dataset','17355762e8db956b2e355c728c0791795813098f'),
          'real':('real_bench','40f4768187755b79e3dd729ce4dea0299db5469b')}
+
+REVISIONS={
+    'Qwen/Qwen-Image-2.1':'d26bb61231c349cf6b7896fa83353113880e1ba3',
+    'Qwen/Qwen-Image-Edit-2511':'6f3ccc0b56e431dc6a0c2b2039706d7d26f22cb9',
+    'Qwen/Qwen-Image':'75e0b4be04f60ec59a75f475837eced720f823b6',
+    'Qwen/Qwen-Image-Edit':'ac7f9318f633fc4b5778c59367c8128225f1e3de',
+}
+MIRROR='ZiYu1510/partedit-kontext'
+MIRROR_REV='159a50fffbfde5751e368db28a861e3e660e627f'
+
+def download(fn,*args,**kwargs):
+    for i in range(4):
+        try:
+            return fn(*args,**kwargs)
+        except Exception as exc:
+            status=getattr(getattr(exc,'response',None),'status_code',None)
+            if i==3 or status in (401,403,404) or isinstance(exc,(PermissionError,FileNotFoundError)):
+                raise
+            print('Retry download',args[0],type(exc).__name__,i+1,flush=True)
+            time.sleep(5*2**i)
 
 def rows(split):
     real=split=='real'
@@ -34,7 +54,7 @@ def download_data():
         root=ROOT/name
         root.mkdir(parents=True,exist_ok=True)
         def fetch(file):
-            return Path(hf_hub_download('ZiYu1510/partedit',prefix+'/'+file,repo_type='dataset',revision=rev))
+            return Path(download(hf_hub_download,'ZiYu1510/partedit',prefix+'/'+file,repo_type='dataset',revision=rev,token=False))
         index=json.loads(fetch('bundle_index.json').read_text())
         for i,entry in enumerate(index['shards']):
             done=root/('.ok-'+entry['sha256'])
@@ -57,6 +77,11 @@ def download_model(job):
     from huggingface_hub import snapshot_download
     from backends import SOURCES
     key=job.split('_')[0]
+    if key=='kontext' and os.getenv('PARTEDIT_DIRECT')=='1':
+        print('Downloading non-commercial FLUX components from',MIRROR,MIRROR_REV,flush=True)
+        download(snapshot_download,MIRROR,revision=MIRROR_REV,token=False,
+                 local_dir=Path(os.environ['MODELS']),max_workers=3)
+        return
     repos={}
     for repo,d in SOURCES[key]:
         if not d:
@@ -69,7 +94,9 @@ def download_model(job):
         repos.setdefault(repo,[]).extend(patterns)
     for repo,patterns in repos.items():
         print('model',repo,patterns,flush=True)
-        snapshot_download(repo,allow_patterns=patterns,local_dir=Path(os.environ['MODELS'])/repo,max_workers=3)
+        download(snapshot_download,repo,allow_patterns=patterns,revision=REVISIONS.get(repo),
+                 token=False if repo in REVISIONS else None,
+                 local_dir=Path(os.environ['MODELS'])/repo,max_workers=3)
 
 if __name__=='__main__':
     import sys

@@ -140,10 +140,10 @@ def monitor(root,session):
                         elif 'done' in rank:
                             progress.append(f"{rank.get('split','')} {rank['done']}/{rank['total']} ETA={rank['eta_minutes']}min")
                     summary=' '.join(f"g{g['index']}={g['event']}:{g['util_pct']}%/{g['used_MiB']}MiB" for g in cards)
-                    line=(f"{ts} HEARTBEAT {info['mode']}/{info['job']} {info['phase']} "
+                    line=(f"{ts} HEARTBEAT [{info['position']}/{info['count']}] {info['mode']}/{info['job']} {info['phase']} "
                           f"{record['phase_s']}s RAM_free={record['ram_free_GiB']}GiB "
                           f"disk_free={record['disk_free_GiB']}GiB {summary}")
-                    if progress:line+=' first_active_rank='+progress[0]
+                    if progress:line+=' ranks='+' | '.join(progress)
                     print(line,flush=True)
                     if flags:print(ts,'WARNING',*flags,flush=True)
                     next_report=now+30

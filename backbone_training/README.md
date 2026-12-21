@@ -6,7 +6,7 @@
 
 | 机器 | 镜像 | 默认队列 | 宿主机默认 ROOT |
 |---|---|---|---|
-| 远程 8 × 4090 24GB | partedit-backbones:remote | q2511、q2511_swatch、q21、q21_swatch、kontext | ~/partedit_base_runs |
+| 远程 8 × 4090 24GB | partedit-backbones:remote | q21、q21_swatch、q2511、q2511_swatch、kontext | ~/partedit_base_runs |
 | 本地 2 卡 | partedit-backbones:local | sd15、sdxl | ~/partedit_sd_runs |
 
 每个模型先做小规模训练、推理和评测（smoke），通过后自动跑正式实验（full），完成两套评测再换模型。两个队列拒绝跨组任务和 FLUX.2。当前不跑 Color Token 消融、数据规模实验或外部公开集。

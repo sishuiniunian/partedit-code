@@ -1,26 +1,37 @@
 #!/usr/bin/env bash
+# Run in the operator's active Python environment. No install or environment creation.
 set -euo pipefail
+export PARTEDIT_ROOT="${PARTEDIT_ROOT:-$PWD/partedit_8gpu}"
 cd "$(dirname "$0")"
-export PARTEDIT_ROOT="${PARTEDIT_ROOT:-$HOME/partedit_8gpu}"
-[[ "$PARTEDIT_ROOT" == /* ]] || exit 2
-export PYTHONPATH="$(realpath ../vendor/DiffSynth-Studio)"
-export PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+[[ "$PARTEDIT_ROOT" == /* ]] || { echo 'Use an absolute PARTEDIT_ROOT'; exit 2; }
+export PROFILE=remote PARTEDIT_DIRECT=1 NPROC=8 GLOBAL_BATCH=8 SIDE=native TAG=native
+export CAP_GIB=21 EPOCHS=5 STEPS=30 LORA_RANK=32 LR=0.0001 SEED=42 SAVE_EVERY=200
+export ROOT="$PARTEDIT_ROOT" DATA="${PARTEDIT_DATA:-$PARTEDIT_ROOT/data}"
+export MODELS="${PARTEDIT_MODELS:-$PARTEDIT_ROOT/models}" HF_HOME="${PARTEDIT_HF:-$PARTEDIT_ROOT/hf}"
+export PYTHONPATH="$(realpath ../vendor/DiffSynth-Studio)${PYTHONPATH:+:$PYTHONPATH}"
+export PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 HF_HUB_DISABLE_IMPLICIT_TOKEN=1
 export NCCL_IB_DISABLE=1 NCCL_P2P_DISABLE=1 TORCH_NCCL_ASYNC_ERROR_HANDLING=1
-export HF_HUB_DISABLE_XET="${HF_HUB_DISABLE_XET:-1}"
-if [[ ${1:-} == plan ]]; then exec bash platform.sh plan; fi
-for tool in flock nvidia-smi python3; do command -v "$tool"; done
-python3 -c 'import sys; assert sys.version_info[:2] in [(3,11),(3,12)], "Use Python 3.11 or 3.12"'
-mkdir -p "$PARTEDIT_ROOT/logs"
-exec 8>"$PARTEDIT_ROOT/direct.lock"
-flock -n 8 || { echo 'Already running'; exit 1; }
-exec > >(tee -a "$PARTEDIT_ROOT/logs/startup.log") 2>&1
-envdir="$PARTEDIT_ROOT/venv-$(python3 -c 'import sys; print(sys.version_info.minor)')"
-if [[ ! -x "$envdir/bin/python" ]];then python3 -m venv "$envdir";fi
-export PATH="$envdir/bin:$PATH"
-fingerprint=$(sha256sum ../requirements.txt direct.sh | sha256sum | cut -d' ' -f1)
-if [[ ! -e "$envdir/.ready-$fingerprint" ]];then
-  python -m pip install --no-cache-dir --extra-index-url https://download.pytorch.org/whl/cu124 -r ../requirements.txt bitsandbytes==0.48.2
-  python -c 'import evaluate, bitsandbytes; from diffsynth.pipelines import qwen_image, qwen_image_21, flux_image'
-  touch "$envdir/.ready-$fingerprint"
-fi
-exec bash platform.sh
+export HF_HUB_DISABLE_XET="${HF_HUB_DISABLE_XET:-1}" HF_HUB_DOWNLOAD_TIMEOUT=180
+unset LOCAL_MODELS HF_TOKEN HUGGING_FACE_HUB_TOKEN
+if [[ ${1:-} == plan ]]; then exec bash container.sh plan; fi
+for tool in flock nvidia-smi python; do command -v "$tool"; done
+for dir in "$ROOT/logs" "$DATA" "$MODELS" "$HF_HOME"; do
+  [[ $dir == /* ]] || { echo "Use absolute paths: $dir"; exit 2; }
+  mkdir -p "$dir"
+  [[ -w $dir ]] || { echo "Cannot write $dir"; exit 1; }
+done
+exec 8>"$ROOT/direct.lock"
+flock -n 8 || { echo "Queue active in $ROOT"; exit 1; }
+exec > >(tee -a "$ROOT/logs/startup.log") 2>&1
+df -h "$ROOT" "$DATA" "$MODELS" "$HF_HOME"
+python - <<'PY'
+import sys,shutil,os
+print('Interpreter',sys.executable,sys.version)
+if sys.version_info < (3,11):raise SystemExit('Python 3.11+ required')
+import torch,bitsandbytes,evaluate
+from diffsynth.pipelines import qwen_image,qwen_image_21,flux_image
+print('Torch',torch.__version__,'CUDA',torch.version.cuda,'bitsandbytes',bitsandbytes.__version__)
+if shutil.disk_usage(os.environ['ROOT']).free<700*2**30:
+    print('WARNING: less than 700 GiB free for training caches and outputs. Monitor free space.')
+PY
+exec bash container.sh launch

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")"
-if [[ ${PARTEDIT_CONTAINER:-} != 1 ]]; then
+if [[ ${PARTEDIT_CONTAINER:-} != 1 && ${PARTEDIT_DIRECT:-} != 1 ]]; then
   action=${1:-smoke}
   if (( $# )); then shift; fi
   case "$action" in
@@ -28,7 +28,7 @@ if (( $# ));then shift;fi
 select_jobs "$@"
 mkdir -p "$ROOT/logs"
 exec 9>"$ROOT/queue.lock"
-flock -n 9 || { echo 'another queue owns ROOT';exit 1; }
+flock -w 60 9 || { echo 'another queue owns ROOT';exit 1; }
 exec > >(tee -a "$ROOT/logs/queue.log" 9>&-) 2>&1
 stamp(){ echo "$(date -Is) $*"; }
 export RUN_SESSION="$(date +%s)-$$-$RANDOM"
@@ -51,7 +51,7 @@ nvidia-smi --query-gpu=index,name,memory.free,memory.total --format=csv
 df -h "$ROOT"
 python monitor.py "$ROOT" 9>&- &
 monitor=$!
-trap 'kill "$monitor" 2>/dev/null || true' EXIT
+trap 'kill "$monitor" 2>/dev/null || true; wait "$monitor" 2>/dev/null || true; flock -u 9' EXIT
 python -c "import torch; assert torch.cuda.device_count()>=$NPROC, 'not enough visible devices'"
 phase dataset
 python data.py
