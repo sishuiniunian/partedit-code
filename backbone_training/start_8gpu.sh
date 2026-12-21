@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Standalone job entry. The working directory should be on persistent storage.
 set -euo pipefail
-release=9bba041baeb620bb436c9c6abf62ab0b28fd5338
+release=b238a7c2482a37fb57831d9242592b9533486ba1
 export PARTEDIT_ROOT="${1:-${PARTEDIT_ROOT:-$PWD/partedit_8gpu}}"
 mkdir -p "$PARTEDIT_ROOT"
 PARTEDIT_ROOT=$(cd "$PARTEDIT_ROOT" && pwd -P)
