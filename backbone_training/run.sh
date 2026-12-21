@@ -76,7 +76,9 @@ for job in "${jobs[@]}";do
     stamp "$job $stage load_parallel=$slots cap_GiB=${CAP_GIB:-21} adaptive=${ADAPTIVE_ACT:-1} activation_target_GiB=${ACT_TARGET_GIB:-auto}"
     LOAD_PARALLEL="$slots" HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 python -m torch.distributed.run --standalone --nproc_per_node="$NPROC" worker.py "$job" "$stage" 2>&1 | tee -a "$RUN/logs/$stage.log"
   done
-  for split in b150 real;do
+  blender=b150
+  if [[ $mode == full ]];then blender=b966;fi
+  for split in "$blender" real;do
     phase "eval_$split"
     stamp "$job eval $split"
     python evaluate.py "$split" "$RUN/$split" 2>&1 | tee -a "$RUN/logs/eval.log"
@@ -85,6 +87,7 @@ for job in "${jobs[@]}";do
   python performance.py
   python summary.py
   stamp "DONE $job" | tee "$RUN/complete"
+  if [[ $mode == full ]];then cp "$RUN/complete" "$RUN/complete_b966";fi
 done
 phase finished
 stamp 'FINISHED all requested jobs'

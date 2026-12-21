@@ -12,7 +12,7 @@ for job in "${jobs[@]}";do
   QUEUE_INDEX=$((QUEUE_INDEX+1))
   export QUEUE_NEXT="${jobs[$QUEUE_INDEX]:-end}"
   echo "$(date -Is) QUEUE $QUEUE_INDEX/$QUEUE_TOTAL job=$job next=$QUEUE_NEXT"
-  if [[ -e "$ROOT/${TAG:-default}/full/$job/complete" ]];then echo "Already complete: $job"; continue;fi
+  if [[ -e "$ROOT/${TAG:-default}/full/$job/complete_b966" ]];then echo "Already complete: $job"; continue;fi
   bash run.sh smoke "$job"
   bash run.sh full "$job"
 done

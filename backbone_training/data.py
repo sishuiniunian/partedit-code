@@ -26,6 +26,7 @@ def download(fn,*args,**kwargs):
             time.sleep(5*2**i)
 
 def rows(split):
+    if split=='b966':split='test'
     real=split=='real'
     root=Path(os.environ.get('REAL' if real else 'BLENDER',ROOT/('real' if real else 'blender')))
     manifest=root/('human_coarse_manifest.jsonl' if real else 'manifests/'+('test' if split=='b150' else split)+'.jsonl')
@@ -34,6 +35,7 @@ def rows(split):
     if len(data)!=len(by_id): raise ValueError(f'Duplicate IDs in {manifest}')
     if split=='b150':
         ids=Path(__file__).with_name('blender150.txt').read_text().splitlines()
+        if len(set(ids))!=150 or len(ids)!=150:raise ValueError('Expected 150 distinct Blender IDs')
         data=[by_id[i] for i in ids]
         if os.getenv('SMOKE_GEOMETRY')=='1':
             # Exercise the wide canvas too, without changing the full evaluation.

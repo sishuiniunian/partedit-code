@@ -14,10 +14,14 @@ PY
 export TEST_HOME=$HOME
 printf '#!/bin/bash\nexit 0\n' > "$scratch/nvidia-smi"
 chmod +x "$scratch/python" "$scratch/nvidia-smi"
+mkdir -p "$PARTEDIT_ROOT/native/full/q21"
+touch "$PARTEDIT_ROOT/native/full/q21/complete"
 bash direct.sh > "$scratch/out"
 [[ $(awk '/^.* QUEUE [0-9]/{print $4}' "$scratch/out" | xargs) == 'job=q21 job=q21_swatch job=q2511 job=q2511_swatch job=kontext' ]]
 [[ $(grep -c 'nproc_per_node=8 worker.py .* train' "$HOME/calls") == 10 ]]
 [[ $(grep -c 'evaluate.py ' "$HOME/calls") == 20 ]]
+[[ $(grep -c 'evaluate.py b966 .*full/' "$HOME/calls") == 5 ]]
+[[ $(grep -c 'evaluate.py b150 .*smoke/' "$HOME/calls") == 5 ]]
 bash direct.sh > "$scratch/resume"
 [[ $(grep -c 'Already complete' "$scratch/resume") == 5 ]]
-echo 'PASS direct active environment, five jobs, two splits, smoke/full and restart'
+echo 'PASS direct active environment, five jobs, full Blender and real, smoke/full and restart'

@@ -10,6 +10,26 @@ from performance import summarize, stats
 
 
 class RuntimeTests(unittest.TestCase):
+    def test_blender_reports(self):
+        import csv
+        from evaluate import report_blender
+        subset=Path(__file__).with_name('blender150.txt').read_text().splitlines()
+        ids=[f'other{i}' for i in range(816)]+subset[::-1]
+        results=[dict(id=x,score=float(i)) for i,x in enumerate(ids)]
+        with tempfile.TemporaryDirectory() as root:
+            out=Path(root)/'b966'
+            report_blender(out,results,subset)
+            for split,n,mean in [('b150',150,890.5),('b966',966,482.5)]:
+                with (Path(root)/split/'summary.csv').open() as f:
+                    row=next(csv.DictReader(f))
+                    self.assertEqual((row['split'],int(row['N']),float(row['score'])),(split,n,mean))
+            with (Path(root)/'b150/cases.csv').open() as f:
+                self.assertEqual([r['id'] for r in csv.DictReader(f)],subset)
+            with self.assertRaises(ValueError):
+                report_blender(out,results[:-1],subset)
+            with self.assertRaises(ValueError):
+                report_blender(out,results,subset[1:]+['missing'])
+
     def test_precision(self):
         from unittest.mock import patch
         from backends import use_nf4

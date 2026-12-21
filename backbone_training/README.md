@@ -126,12 +126,12 @@ bash docker.sh remote start
 - 每步字段包含等数据 input_wait_ms、前反向 forward_backward_ms、同步 sync_ms、优化器 optimizer_ms、当步 images_sec、含保存等开销的累计 avg_images_sec、保留与重算块数、当步分配与预留峰值。输入等待与 GPU 时间可能重叠。sync_ms 包含等其他卡的时间。遇到长时间低利用率，先看 loading / waiting_for_host_RAM，再看 input_wait_ms 和各卡 sync_ms 是否分化。
 - logs/performance.json 按卡汇总本次调用的加载、排队、保存时间、显存、利用率、耗时中位数和 P95。步耗时统计排除预热首步。另见队列日志 PERF 行。若任务太短没有采到训练利用率，显示 n/a。
 - latest.pt 和每轮 ep*.safetensors 保存在挂载目录。编码缓存和预测文件按样本跳过，训练从最近断点恢复。完成所有评测后写入 complete。每轮最后一个批次从打乱后的开头补足。
-- b150、real 各保存 PNG、cases.csv、summary.csv。全局 all_metrics.csv 的 run 列区分 smoke 与 full。只汇报 full。
+- 正式任务 b966、real 保存 PNG，b150 从 b966 复用图片。三组各保存 cases.csv 和 summary.csv。全局 all_metrics.csv 的 run 列区分 smoke 与 full。只汇报 full。
 - Docker socket permission denied 表示当前账号无法连接 Docker 引擎，请联系管理员开通访问或使用已授权的容器节点。若 NCCL 检查失败，先检查容器可见 GPU 和驱动。若显存不足，检查其他进程，对 DiT 可换新 TAG 并设 ACT_OFFLOAD=1 做预检。仍需在真实 8 卡机器上观察整卡峰值和吞吐。
 
 ## 对照协议
 
-训练仅用 ZiYu1510/partedit 的 Blender 8,343 个样本，校验 492 条验证集、966 条测试集的文件路径。按 blender150.txt 固定抽取 150 条测试样本并另测 Real-186。data.py 固定 dataset 与 real_bench 版本并校验 tar SHA256。推理不读取目标图或精确掩码像素。原生分辨率、LoRA rank 32、学习率 1e-4、5 轮、seed 42、30 步推理。所有输出直接评测，评测时按原图尺寸对齐。不同基座的条件接口和量化策略不同，不能把跨基座差异全部归因于颜色条件。
+训练仅用 ZiYu1510/partedit 的 Blender 8,343 个样本，校验 492 条验证集、966 条测试集的文件路径。全测 Blender966，同时按 blender150.txt 单独汇总固定 150 条，并另测 Real-186。data.py 固定 dataset 与 real_bench 版本并校验 tar SHA256。推理不读取目标图或精确掩码像素。原生分辨率、LoRA rank 32、学习率 1e-4、5 轮、seed 42、30 步推理。所有输出直接评测，评测时按原图尺寸对齐。不同基座的条件接口和量化策略不同，不能把跨基座差异全部归因于颜色条件。
 
 | 任务 | 输入 | 主干 |
 |---|---|---|

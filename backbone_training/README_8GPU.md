@@ -37,7 +37,7 @@ bash start_8gpu.sh
 | 4 | q2511_swatch | 以上条件再加目标颜色纯色色卡 |
 | 5 | kontext | FLUX.1 Kontext dev，原图上画粗掩码红色轮廓，HEX 指令要求改色并去除轮廓 |
 
-每项先做两步预检，成功后单独建立正式缓存。8,343 条 Blender 训练样本，5 轮共 5,215 次更新，全局批量 8，LoRA rank 32，学习率 1e-4，seed 42。保留 1024×1024、1200×800，Qwen 2.1 横图右补 16 列，推理后裁回。冻结主干大线性层使用 NF4，BF16 计算，PyTorch 分配器每进程最多 21 GiB。每项训练后运行 30 步推理和 Blender150、Real-186 九项评测。推理只使用原图、粗掩码和目标色。目标图用于训练监督或评测，精确掩码只用于评测。
+每项先做两步预检，成功后单独建立正式缓存。8,343 条 Blender 训练样本，5 轮共 5,215 次更新，全局批量 8，LoRA rank 32，学习率 1e-4，seed 42。保留 1024×1024、1200×800，Qwen 2.1 横图右补 16 列，推理后裁回。冻结主干大线性层使用 NF4，BF16 计算，PyTorch 分配器每进程最多 21 GiB。每项训练后运行 30 步推理和 Blender150、Blender966、Real-186 三组九项评测。推理只使用原图、粗掩码和目标色。目标图用于训练监督或评测，精确掩码只用于评测。
 
 ## 进度和恢复
 
@@ -45,5 +45,5 @@ bash start_8gpu.sh
 
 - 主目录 logs/startup.log 记录运行输出，logs/phase.json 记录阶段，logs/live.json 记录设备状态。
 - native/full/任务名/logs/rank0.jsonl 记录训练步骤。每 200 步及每轮末保存 latest.pt，每轮另存 LoRA 权重。
-- 预测在 native/full/任务名/b150 和 real。all_metrics.csv 同时含预检和正式结果，论文统计只取 run 以 native/full/ 开头的行。正式队列完整结束后应有 10 行正式汇总。
+- 预测在 native/full/任务名/b966 和 real。b150 从 b966 逐图结果中按 blender150.txt 固定名单抽取，每个模型只生成 966 + 186 张图。b150、b966、real 各有 cases.csv 和 summary.csv。all_metrics.csv 同时含预检和正式结果，论文统计只取 run 以 native/full/ 开头的行。正式队列完整结束后应有 15 行正式汇总。旧版任务使用新版启动脚本和原目录补测，只有 complete_b966 标记才跳过正式任务。
 - 下载调用失败自动有限重试。训练失败会退出并记录原因，重新提交可跳过已完成任务、复用已编码样本并从最后保存的断点恢复。

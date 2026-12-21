@@ -44,6 +44,7 @@ def one(args):
             'Shading_r_L':r,'Grad-Sim':grad}
 
 def evaluate(split,path,limit=0):
+    if split=='b966' and limit:raise ValueError('Full Blender evaluation cannot be truncated')
     cases=rows(split)[:limit or None]
     tasks=[(x,split,path/(x['sample_id']+'.png')) for x in cases]
     results=[]
@@ -51,6 +52,21 @@ def evaluate(split,path,limit=0):
         for j,d in enumerate(pool.map(one,tasks),1):
             results.append(d)
             if j%10==0 or j==len(tasks):print(split,j,'/',len(tasks),flush=True)
+    if split=='b966':
+        report_blender(path,results,[r['sample_id'] for r in rows('b150')])
+    else:
+        report(split,path,results)
+
+def report_blender(path,results,subset):
+    by_id={r['id']:r for r in results}
+    if len(results)!=966 or len(by_id)!=966:raise ValueError('Expected 966 distinct predictions')
+    if len(subset)!=150 or len(set(subset))!=150 or not set(subset)<=by_id.keys():
+        raise ValueError('Invalid Blender150 subset')
+    report('b966',path,results)
+    report('b150',path.parent/'b150',[by_id[i] for i in subset])
+
+def report(split,path,results):
+    path.mkdir(parents=True,exist_ok=True)
     def write(name,records):
         file=path/name
         with file.with_suffix('.tmp').open('w') as f:

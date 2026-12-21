@@ -32,7 +32,7 @@ limit=int(os.getenv('LIMIT',0))
 seed=int(os.getenv('SEED',42))
 lorank=int(os.getenv('LORA_RANK',32))
 lr=float(os.getenv('LR','0.0001'))
-splits=['train','b150','real']
+splits=['train','b150' if limit else 'b966','real']
 start=time.monotonic()
 session=os.getenv("RUN_SESSION","manual")
 peak_reserved=0
@@ -111,7 +111,10 @@ def store(data,path):
     tmp.replace(path)
 
 def cache(split,row):
-    return run/'cache'/split/(row['sample_id']+'.pt')
+    name=row['sample_id']+'.pt'
+    if split=='b966' and (run/'cache/b150'/name).is_file():
+        return run/'cache/b150'/name
+    return run/'cache'/split/name
 
 def read(path):
     return torch.load(path,map_location='cpu',weights_only=True)
@@ -352,7 +355,21 @@ def train(parts):
     for split in splits[1:]:
         out=run/split
         out.mkdir(exist_ok=True)
-        tasks=[r for r in parts[split][rank::world] if not (out/(r['sample_id']+'.png')).exists()]
+        assigned=parts[split][rank::world]
+        if split=='b966':
+            # Reuse predictions from a completed subset in this same run.
+            for r in assigned:
+                name=r['sample_id']+'.png'
+                old=run/'b150'/name
+                if old.is_file() and not (out/name).exists():
+                    try:
+                        os.link(old,out/name)
+                    except OSError:
+                        import shutil
+                        temp=(out/name).with_suffix('.tmp')
+                        shutil.copyfile(old,temp)
+                        temp.replace(out/name)
+        tasks=[r for r in assigned if not (out/(r['sample_id']+'.png')).exists()]
         history.clear()
         log('predict_start',split=split,pending=len(tasks),denoise_steps=steps,**device_stats())
         t=time.monotonic()
