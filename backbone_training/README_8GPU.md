@@ -44,6 +44,18 @@ bash start_8gpu.sh
 队列标准输出自动显示模型序号、当前阶段、各卡显存与负载、训练步数、损失、速度和当前阶段预计剩余时间。启动和长时间下载阶段可能尚无训练 ETA。训练过程约每 30 秒输出一次 HEARTBEAT。不会向外部账号发送消息。
 
 - 主目录 logs/startup.log 记录运行输出，logs/phase.json 记录阶段，logs/live.json 记录设备状态。
-- native/full/任务名/logs/rank0.jsonl 记录训练步骤。每 200 步及每轮末保存 latest.pt，每轮另存 LoRA 权重。
+- native/full/任务名/logs/rank0.jsonl 记录训练步骤。每 50 步及每轮末保存 latest.pt，每轮另存 LoRA 权重。
 - 预测在 native/full/任务名/b966 和 real。b150 从 b966 逐图结果中按 blender150.txt 固定名单抽取，每个模型只生成 966 + 186 张图。b150、b966、real 各有 cases.csv 和 summary.csv。all_metrics.csv 同时含预检和正式结果，论文统计只取 run 以 native/full/ 开头的行。正式队列完整结束后应有 15 行正式汇总。旧版任务使用新版启动脚本和原目录补测，只有 complete_b966 标记才跳过正式任务。
 - 下载调用失败自动有限重试。训练失败会退出并记录原因，重新提交可跳过已完成任务、复用已编码样本并从最后保存的断点恢复。
+
+## 被平台中止后续跑
+
+使用新版脚本，在原环境和相同挂载路径下运行。参数指向包含 native 和 logs 的原任务根目录。
+
+```bash
+bash start_8gpu.sh --resume /data1/partedit
+```
+
+如果原来从默认工作目录启动且没有指定路径，可在同一目录执行 `bash start_8gpu.sh --resume`。找不到首项完成标记或断点时会停止。旧版训练参数、缓存和 latest.pt 沿用，未落盘的步骤需要重算。logs/resume-*.json 保存恢复前的最后一次阶段和 GPU 采样。训练曾保存过断点但文件遗失时，请先恢复原文件。
+
+新版跳过已完成的预检，在训练期间预取后续不同基座的权重，正式出图后由 CPU 在后台评测，允许下一组开始。评测完成后才写 complete_b966。若最后一项评测被终止，已有 predictions_ready 的任务仅重做评测。预检、加载、首次下载和末尾 CPU 评测仍可能出现显存占用低的时段。

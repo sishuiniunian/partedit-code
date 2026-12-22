@@ -95,7 +95,15 @@ class ActivationBudget:
 
 
 if __name__ == '__main__':
-    print(load_slots(host_available(), int(os.environ['NPROC'])))
+    free=host_available()
+    world=int(os.environ['NPROC'])
+    # Smaller encoders and the 2.1 DiT need less host staging than the 2511 DiT.
+    if os.getenv('PARTEDIT_DIRECT')=='1':
+        job=os.getenv('LOAD_JOB','')
+        budget=32 if os.getenv('LOAD_STAGE')=='encode' or job.startswith('q21') else 64
+        print(max(1,min(world,int((free/GIB-32)//budget))))
+    else:
+        print(load_slots(free,world))
 
 
 def batch_order(order, shapes, batch, seed):

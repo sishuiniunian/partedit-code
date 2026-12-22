@@ -5,7 +5,7 @@ export PARTEDIT_ROOT="${PARTEDIT_ROOT:-$PWD/partedit_8gpu}"
 cd "$(dirname "$0")"
 [[ "$PARTEDIT_ROOT" == /* ]] || { echo 'Use an absolute PARTEDIT_ROOT'; exit 2; }
 export PROFILE=remote PARTEDIT_DIRECT=1 NPROC=8 GLOBAL_BATCH=8 SIDE=native TAG=native
-export CAP_GIB=21 EPOCHS=5 STEPS=30 LORA_RANK=32 LR=0.0001 SEED=42 SAVE_EVERY=200
+export CAP_GIB=21 EPOCHS=5 STEPS=30 LORA_RANK=32 LR=0.0001 SEED=42 SAVE_EVERY=50
 export ROOT="$PARTEDIT_ROOT" DATA="${PARTEDIT_DATA:-$PARTEDIT_ROOT/data}"
 export MODELS="${PARTEDIT_MODELS:-$PARTEDIT_ROOT/models}" HF_HOME="${PARTEDIT_HF:-$PARTEDIT_ROOT/hf}"
 export PYTHONPATH="$(realpath ../vendor/DiffSynth-Studio)${PYTHONPATH:+:$PYTHONPATH}"
@@ -23,6 +23,7 @@ done
 exec 8>"$ROOT/direct.lock"
 flock -n 8 || { echo "Queue active in $ROOT"; exit 1; }
 exec > >(tee -a "$ROOT/logs/startup.log") 2>&1
+if [[ ${PARTEDIT_RESUME:-0} == 1 ]];then python resume_report.py;fi
 df -h "$ROOT" "$DATA" "$MODELS" "$HF_HOME"
 python - <<'PY'
 import sys,shutil,os

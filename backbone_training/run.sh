@@ -54,7 +54,7 @@ monitor=$!
 trap 'kill "$monitor" 2>/dev/null || true; wait "$monitor" 2>/dev/null || true; flock -u 9' EXIT
 python -c "import torch; assert torch.cuda.device_count()>=$NPROC, 'not enough visible devices'"
 phase dataset
-python data.py
+if [[ ${DATA_CHECKED:-0} != 1 ]];then python data.py;fi
 export QUEUE_TOTAL="${QUEUE_TOTAL:-${#jobs[@]}}"
 job_index=${QUEUE_INDEX:-1}
 job_index=$((job_index-1))
@@ -66,16 +66,21 @@ for job in "${jobs[@]}";do
   if (( ${#jobs[@]} > 1 ));then export QUEUE_NEXT="${jobs[$job_index]:-end}";fi
   stamp "JOB $job $RUN index=$job_index/$QUEUE_TOTAL next=${QUEUE_NEXT:-end} session=$RUN_SESSION"
   phase weights
-  if [[ ${LOCAL_MODELS:-0} != 1 ]];then python data.py "$job";fi
+  if [[ ${LOCAL_MODELS:-0} != 1 && ${WEIGHTS_CHECKED:-0} != 1 ]];then python data.py "$job";fi
   for stage in encode train;do
     slots=${LOAD_PARALLEL:-}
     if [[ -z $slots ]];then
-      if [[ $PROFILE == remote ]];then slots=$(python runtime.py);else slots=2;fi
+      if [[ $PROFILE == remote ]];then slots=$(LOAD_JOB="$job" LOAD_STAGE="$stage" python runtime.py);else slots=2;fi
     fi
     phase "$stage" "load_parallel=$slots"
     stamp "$job $stage load_parallel=$slots cap_GiB=${CAP_GIB:-21} adaptive=${ADAPTIVE_ACT:-1} activation_target_GiB=${ACT_TARGET_GIB:-auto}"
     LOAD_PARALLEL="$slots" HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 python -m torch.distributed.run --standalone --nproc_per_node="$NPROC" worker.py "$job" "$stage" 2>&1 | tee -a "$RUN/logs/$stage.log"
   done
+  if [[ $mode == full && ${ASYNC_EVAL:-0} == 1 ]];then
+    python performance.py
+    stamp "Predictions ready $job" > "$RUN/predictions_ready"
+    continue
+  fi
   blender=b150
   if [[ $mode == full ]];then blender=b966;fi
   for split in "$blender" real;do
@@ -85,7 +90,7 @@ for job in "${jobs[@]}";do
   done
   phase summarize
   python performance.py
-  python summary.py
+  flock "$ROOT/summary.lock" python summary.py
   stamp "DONE $job" | tee "$RUN/complete"
   if [[ $mode == full ]];then cp "$RUN/complete" "$RUN/complete_b966";fi
 done

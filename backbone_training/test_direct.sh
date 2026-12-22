@@ -25,3 +25,16 @@ bash direct.sh > "$scratch/out"
 bash direct.sh > "$scratch/resume"
 [[ $(grep -c 'Already complete' "$scratch/resume") == 5 ]]
 echo 'PASS direct active environment, five jobs, full Blender and real, smoke/full and restart'
+# Interrupted just before the second full job. Never repeat the first job or smoke.
+rm "$PARTEDIT_ROOT/native/full/q21_swatch/"{predictions_ready,complete,complete_b966}
+: > "$HOME/calls"
+bash direct.sh > "$scratch/second"
+[[ $(grep -c 'worker.py .* train' "$HOME/calls") == 1 ]]
+grep -q 'worker.py q21_swatch train' "$HOME/calls"
+! grep -q 'worker.py q21 train' "$HOME/calls" || exit 1
+rm "$PARTEDIT_ROOT/native/full/q21_swatch/complete_b966"
+: > "$HOME/calls"
+bash direct.sh > "$scratch/eval-only"
+! grep -q 'worker.py' "$HOME/calls" || exit 1
+[[ $(grep -c 'evaluate.py ' "$HOME/calls") == 2 ]]
+echo 'PASS second full stage resume and evaluation-only recovery'

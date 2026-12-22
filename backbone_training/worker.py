@@ -100,7 +100,7 @@ def loading():
         log('loaded',load_s=round(time.monotonic()-acquired,2),**device_stats())
 
 def move(x,dev):
-    if isinstance(x,torch.Tensor):return x.to(dev,non_blocking=True)
+    if isinstance(x,torch.Tensor):return x.to(dev,non_blocking=(dev=='cuda'))
     if isinstance(x,dict):return {k:move(v,dev) for k,v in x.items()}
     if isinstance(x,(tuple,list)):return type(x)(move(v,dev) for v in x)
     return x
@@ -408,7 +408,7 @@ def main():
             tmp.replace(config)
     log('start',gpu=torch.cuda.get_device_name(),total_GiB=total/GIB,free_GiB=free/GIB,
         cap_GiB=cap,config=cfg,**device_stats())
-    parts={s:rows(s)[:(cfg['train_limit'] if s=='train' else limit) or None] for s in splits}
+    parts={s:rows(s,check_files=False)[:(cfg['train_limit'] if s=='train' else limit) or None] for s in splits}
     log('manifest',counts={s:len(v) for s,v in parts.items()})
     if any(x<1 for x in (epochs,steps,lorank,batch)):raise ValueError('positive parameters required')
     if stage=='encode':encode(parts)

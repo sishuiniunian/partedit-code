@@ -25,7 +25,7 @@ def download(fn,*args,**kwargs):
             print('Retry download',args[0],type(exc).__name__,i+1,flush=True)
             time.sleep(5*2**i)
 
-def rows(split):
+def rows(split,check_files=True):
     if split=='b966':split='test'
     real=split=='real'
     root=Path(os.environ.get('REAL' if real else 'BLENDER',ROOT/('real' if real else 'blender')))
@@ -45,6 +45,7 @@ def rows(split):
     if len(data)!=expected: raise ValueError(f'{split}: expected {expected}, got {len(data)}')
     for x in data:
         if Path(x['sample_id']).name!=x['sample_id']: raise ValueError(x['sample_id'])
+        if not check_files:continue
         for f in ('source_image','coarse_mask','target_image','exact_mask'):
             if not (root/x[f]).is_file(): raise FileNotFoundError(root/x[f])
     return data
