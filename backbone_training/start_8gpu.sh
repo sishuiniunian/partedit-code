@@ -1,8 +1,18 @@
 #!/usr/bin/env bash
 # Standalone job entry. The working directory should be on persistent storage.
 set -euo pipefail
-release=b238a7c2482a37fb57831d9242592b9533486ba1
+release=fe676fceb98077fd7f189f28cf43951ac2ee5102
+if [[ ${1:-} == --resume ]]; then
+  shift
+  export PARTEDIT_RESUME=1
+fi
 export PARTEDIT_ROOT="${1:-${PARTEDIT_ROOT:-$PWD/partedit_8gpu}}"
+if [[ ${PARTEDIT_RESUME:-0} == 1 ]];then
+  if [[ ! -e "$PARTEDIT_ROOT/native/full/q21/complete_b966" && ! -s "$PARTEDIT_ROOT/native/full/q21/latest.pt" ]];then
+    echo "Missing first Qwen 2.1 run. Refusing to start it from scratch." >&2
+    exit 2
+  fi
+fi
 mkdir -p "$PARTEDIT_ROOT"
 PARTEDIT_ROOT=$(cd "$PARTEDIT_ROOT" && pwd -P)
 exec 7>"$PARTEDIT_ROOT/bootstrap.lock"
