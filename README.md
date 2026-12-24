@@ -58,6 +58,8 @@
 
 # Part_Edit_Experiments (v2)
 
+> 本分支新增的 Qwen、FLUX.1-Kontext 和 SD 基座微调请按 [八卡直接运行说明](backbone_training/README_8GPU.md)（SD 和容器方案见 [单独说明](backbone_training/README.md)） 操作。以下命令用于旧版 FLUX.1-Fill 实验。
+
 基于魔搭开源框架 **DiffSynth-Studio 2.1.12**（原样内置于 `vendor/DiffSynth-Studio`，零源码修改）的 FLUX.1-Fill-dev 部件改色 8 组对照实验套件，针对 **8 × RTX 4090（物理 24 GB）** 无人值守长跑重构。
 
 ## 5 步快速上手（目标 8 × 4090-24G 服务器）

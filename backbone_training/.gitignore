@@ -1,0 +1,13 @@
+logs/*
+!logs/README.md
+!logs/runtime_verification.md
+!logs/local_verification_summary.md
+!logs/smoke.csv
+data/
+models/
+runs/
+__pycache__/
+*.pyc
+*.log
+*.tmp
+!logs/native_verification.md
