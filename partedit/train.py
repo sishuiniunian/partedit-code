@@ -161,7 +161,7 @@ def _make_adamw(params, lr: float, weight_decay: float):
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--exp", required=True); ap.add_argument("--epochs", type=int, default=None)
-    ap.add_argument("--resources", default=os.environ.get("PART_EDIT_RESOURCES", "/resources"))
+    ap.add_argument("--resources", default=(os.environ.get("PART_EDIT_RESOURCES") or os.environ.get("PARTEDIT_ROOT") or "/resources"))
     ap.add_argument("--suite", default=os.environ.get("SUITE", "main_5ep"))
     ap.add_argument("--limit", type=int, default=int(os.environ["LIMIT"]) if os.environ.get("LIMIT") else None)
     args = ap.parse_args()

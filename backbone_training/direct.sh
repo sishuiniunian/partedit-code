@@ -4,7 +4,9 @@ set -euo pipefail
 export PARTEDIT_ROOT="${PARTEDIT_ROOT:-$PWD/partedit_8gpu}"
 cd "$(dirname "$0")"
 [[ "$PARTEDIT_ROOT" == /* ]] || { echo 'Use an absolute PARTEDIT_ROOT'; exit 2; }
-export PROFILE=remote PARTEDIT_DIRECT=1 NPROC=8 GLOBAL_BATCH=8 SIDE=native TAG=native
+_DETECTED_GPU=$(if [[ -n "${CUDA_VISIBLE_DEVICES:-}" ]]; then echo "$CUDA_VISIBLE_DEVICES" | awk -F, "{print NF}"; else nvidia-smi -L 2>/dev/null | grep -c "^GPU " || true; fi)
+[[ "${_DETECTED_GPU:-0}" =~ ^[1-9][0-9]*$ ]] || _DETECTED_GPU=8
+export PROFILE=remote PARTEDIT_DIRECT=1 NPROC="${NPROC:-$_DETECTED_GPU}" GLOBAL_BATCH="${GLOBAL_BATCH:-8}" SIDE="${SIDE:-native}" TAG="${TAG:-native}"
 export CAP_GIB=21 EPOCHS=5 STEPS=30 LORA_RANK=32 LR=0.0001 SEED=42 SAVE_EVERY=50
 export ROOT="$PARTEDIT_ROOT" DATA="${PARTEDIT_DATA:-$PARTEDIT_ROOT/data}"
 export MODELS="${PARTEDIT_MODELS:-$PARTEDIT_ROOT/models}" HF_HOME="${PARTEDIT_HF:-$PARTEDIT_ROOT/hf}"

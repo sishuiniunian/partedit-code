@@ -31,11 +31,14 @@ def load_base_config() -> dict[str, Any]:
 
 def load_exp_config(exp: str) -> dict[str, Any]:
     base = load_base_config()
-    exp_path = CONFIG_DIR / (exp if exp.endswith(".yaml") else f"{exp}.yaml")
+    fname = exp if exp.endswith(".yaml") else f"{exp}.yaml"
+    candidates = [CONFIG_DIR / fname, CONFIG_DIR / "real_bench" / fname]
+    exp_path = next((c for c in candidates if c.is_file()), candidates[0])
     if not exp_path.is_file(): raise FileNotFoundError(f"Experiment config not found: {exp_path}")
     cfg = _deep_merge(base, yaml.safe_load(exp_path.read_text(encoding="utf-8")) or {})
     if os.environ.get("EPOCHS"): cfg["training"]["epochs"] = int(os.environ["EPOCHS"])
     if os.environ.get("LIMIT"): cfg["limit"] = int(os.environ["LIMIT"])
+    if os.environ.get("GRAD_ACCUM"): cfg["training"]["gradient_accumulation_steps"] = int(os.environ["GRAD_ACCUM"])
     return cfg
 
 

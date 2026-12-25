@@ -1,0 +1,12 @@
+experiment: exp04_linear_rgb
+method: implicit_color_token
+implicit_color_token:
+  num_tokens: 4
+  arch: linear
+  color_space: rgb
+training:
+  epochs: 5
+  gradient_accumulation_steps: 4
+  expected_global_batch: 8
+  memory_budget_gib: 36.0
+  uncheckpointed_single_blocks: 6

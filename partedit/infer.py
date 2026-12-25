@@ -67,7 +67,7 @@ def main() -> None:
     ap.add_argument("--exp", required=True); ap.add_argument("--shard", default="0/1")
     ap.add_argument("--ckpt", default=None); ap.add_argument("--eval-tag", default=None)
     ap.add_argument("--suite", default=os.environ.get("SUITE", "main_5ep"))
-    ap.add_argument("--resources", default=os.environ.get("PART_EDIT_RESOURCES", "/resources"))
+    ap.add_argument("--resources", default=(os.environ.get("PART_EDIT_RESOURCES") or os.environ.get("PARTEDIT_ROOT") or "/resources"))
     ap.add_argument("--limit", type=int, default=int(os.environ["LIMIT"]) if os.environ.get("LIMIT") else None)
     ap.add_argument("--manifest", type=Path, help="External JSONL with paths relative to its parent")
     ap.add_argument("--pending-ids", type=Path, help="Shared resume snapshot from real_bench")
@@ -153,11 +153,17 @@ def main() -> None:
                 with Image.open(resolve_under(ds_root, row["flux_fill_mask"])) as im:
                     msk = im.convert("L")
                 prompt, src, msk = method.prepare_infer_inputs(row["prompt"], src, msk, cfg)
-                w, h = src.size
+                orig_w, orig_h = src.size
+                w = max(16, int(round(orig_w / 16.0)) * 16)
+                h = max(16, int(round(orig_h / 16.0)) * 16)
+                in_src = src.resize((w, h), Image.LANCZOS) if (w, h) != (orig_w, orig_h) else src
+                in_msk = msk.resize((w, h), Image.NEAREST) if (w, h) != (orig_w, orig_h) else msk
                 out_img = pipe(
-                    prompt=prompt, flux_fill_image=src, flux_fill_mask=msk,
+                    prompt=prompt, flux_fill_image=in_src, flux_fill_mask=in_msk,
                     height=h, width=w, seed=seed, embedded_guidance=guidance, num_inference_steps=steps,
                 )
+                if out_img.size != (orig_w, orig_h):
+                    out_img = out_img.resize((orig_w, orig_h), Image.LANCZOS)
                 tmp = pred_path.with_name(f".{sid}.{os.getpid()}.tmp.png")
                 out_img.save(tmp)
                 os.replace(tmp, pred_path)

@@ -44,7 +44,7 @@ class TextTrainingModel(torch.nn.Module):
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--exp", default="exp02_text_lora"); ap.add_argument("--epochs", type=int, default=None)
-    ap.add_argument("--resources", default=os.environ.get("PART_EDIT_RESOURCES", "/resources"))
+    ap.add_argument("--resources", default=(os.environ.get("PART_EDIT_RESOURCES") or os.environ.get("PARTEDIT_ROOT") or "/resources"))
     ap.add_argument("--suite", default=os.environ.get("SUITE", "main_5ep"))
     ap.add_argument("--limit", type=int, default=int(os.environ["LIMIT"]) if os.environ.get("LIMIT") else None)
     args = ap.parse_args()
@@ -108,12 +108,19 @@ def main() -> None:
         for ep in range(start_ep, epochs):
             order, ep_t0, ep_losses = epoch_order(len(files), world, ep, seed), time.monotonic(), []
             s0 = start_s if ep == start_ep else 0
+            grad_accum = max(1, int(tcfg.get("gradient_accumulation_steps", 1)))
+            optimizer.zero_grad(set_to_none=True)
             for s, cached in prefetch_iter(range(s0, steps_per_epoch), lambda s_i: torch.load(files[order[s_i * world + rank]], map_location="cpu", weights_only=False)):
                 st0 = time.monotonic()
-                optimizer.zero_grad(set_to_none=True)
-                loss = wrapped(copy.deepcopy(cached))
-                if not torch.isfinite(loss): raise RuntimeError(f"Non-finite loss at ep={ep} s={s}: {loss}")
-                loss.backward(); optimizer.step()
+                do_sync = ((s + 1) % grad_accum == 0) or ((s + 1) == steps_per_epoch)
+                sync_ctx = contextlib.nullcontext() if (world <= 1 or do_sync) else wrapped.no_sync()
+                with sync_ctx:
+                    loss = wrapped(copy.deepcopy(cached))
+                    if not torch.isfinite(loss): raise RuntimeError(f"Non-finite loss at ep={ep} s={s}: {loss}")
+                    (loss / grad_accum).backward()
+                if do_sync:
+                    optimizer.step()
+                    optimizer.zero_grad(set_to_none=True)
                 lv = float(loss.detach()); global_step += 1; ep_losses.append(lv); loss_win.append(lv); step_win.append(time.monotonic() - st0)
                 if rank == 0 and (s == s0 or (s + 1) % 10 == 0 or (s + 1) == steps_per_epoch):
                     avg_l, sec_s, pct = sum(loss_win) / len(loss_win), sum(step_win) / len(step_win), 100.0 * global_step / max(1, total_steps)

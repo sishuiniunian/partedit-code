@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-R=${PART_EDIT_RESOURCES:-/resources}
+R=${PART_EDIT_RESOURCES:-${PARTEDIT_ROOT:-$PWD/workspace}}
 EXPS=${EXPS:-"exp07_sca_v1 exp08_sca_v2 exp01_rgb_precolor exp04_color_token exp06_vae_swatch exp03_paint_anything exp05_controlnet exp02_text_lora"}
 SUITE=${SUITE:-main_5ep}
-NGPU=${NGPU:-8}
+_DET_G=$(nvidia-smi -L 2>/dev/null | grep -c "^GPU " || true); [[ "${_DET_G:-0}" =~ ^[1-9][0-9]*$ ]] || _DET_G=8; NGPU=${NGPU:-$_DET_G}
 LIMIT=${LIMIT:-}
 EPOCHS=${EPOCHS:-}
 
@@ -66,7 +66,7 @@ run_one_exp() {
   if [[ ! -f "$ed/train.done" ]]; then
     log_msg "suite" "===== [$idx/$TOTAL] $exp : TRAIN start =====" "$exp" "train"
     if [[ "$exp" == "exp02_text_lora" ]]; then
-      torchrun --nproc_per_node="$NGPU" --standalone -m partedit.train_text \
+      python -m torch.distributed.run --nproc_per_node="$NGPU" --standalone -m partedit.train_text \
         --exp "$exp" --resources "$R" --suite "$SUITE"
     else
       accelerate launch --num_processes "$NGPU" --mixed_precision bf16 -m partedit.train \

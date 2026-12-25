@@ -20,7 +20,7 @@ export NCCL_P2P_DISABLE="${NCCL_P2P_DISABLE:-1}"
 mode=${1:-smoke}
 case "$mode" in
   smoke) if [[ $SIDE == native ]];then export SMOKE_GEOMETRY=1;fi
-         export LIMIT="$NPROC" TRAIN_LIMIT="$((GLOBAL_BATCH*2))" STEPS=2 EPOCHS=1 SAVE_EVERY=1 ;;
+         export LIMIT="${LIMIT:-$NPROC}" TRAIN_LIMIT="${TRAIN_LIMIT:-$((GLOBAL_BATCH*2))}" STEPS="${STEPS:-2}" EPOCHS="${EPOCHS:-1}" SAVE_EVERY="${SAVE_EVERY:-1}" ;;
   full) export LIMIT=0 TRAIN_LIMIT=0 STEPS="${STEPS:-30}" EPOCHS="${EPOCHS:-5}" ;;
   *) echo "Usage: bash run.sh smoke|full [q2511 ...]"; exit 2 ;;
 esac
@@ -76,6 +76,11 @@ for job in "${jobs[@]}";do
     stamp "$job $stage load_parallel=$slots cap_GiB=${CAP_GIB:-21} adaptive=${ADAPTIVE_ACT:-1} activation_target_GiB=${ACT_TARGET_GIB:-auto}"
     LOAD_PARALLEL="$slots" HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 python -m torch.distributed.run --standalone --nproc_per_node="$NPROC" worker.py "$job" "$stage" 2>&1 | tee -a "$RUN/logs/$stage.log"
   done
+  if [[ ${STOP_AFTER_STEPS:-0} -gt 0 ]];then
+    python performance.py
+    stamp "STOPPED_EARLY $job at STOP_AFTER_STEPS=$STOP_AFTER_STEPS"
+    continue
+  fi
   if [[ $mode == full && ${ASYNC_EVAL:-0} == 1 ]];then
     python performance.py
     stamp "Predictions ready $job" > "$RUN/predictions_ready"

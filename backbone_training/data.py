@@ -76,10 +76,27 @@ def download_data():
             done.touch()
     for split in ('train','val','b150','test','real'):print(split,len(rows(split)),flush=True)
 
+def _local_model_ready(key):
+    from backends import paths
+    ps = paths(key)
+    for p in ps:
+        if p.is_file():
+            if p.stat().st_size == 0:
+                return False
+        elif p.is_dir():
+            if not any(p.iterdir()):
+                return False
+        else:
+            return False
+    return bool(ps)
+
 def download_model(job):
     from huggingface_hub import snapshot_download
     from backends import SOURCES
     key=job.split('_')[0]
+    if _local_model_ready(key):
+        print(f'SKIP model {key}: all required files already present under {os.environ["MODELS"]}', flush=True)
+        return
     if key=='kontext' and os.getenv('PARTEDIT_DIRECT')=='1':
         print('Downloading non-commercial FLUX components from',MIRROR,MIRROR_REV,flush=True)
         download(snapshot_download,MIRROR,revision=MIRROR_REV,token=False,

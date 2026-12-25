@@ -297,7 +297,7 @@ def main() -> None:
     ap.add_argument("--summarize-multiepoch", action="store_true")
     ap.add_argument("--exps", default=None)
     ap.add_argument("--eval-epochs", default=None)
-    ap.add_argument("--resources", default=os.environ.get("PART_EDIT_RESOURCES", "/resources"))
+    ap.add_argument("--resources", default=(os.environ.get("PART_EDIT_RESOURCES") or os.environ.get("PARTEDIT_ROOT") or "/resources"))
     ap.add_argument("--suite", default=os.environ.get("SUITE", "main_5ep"))
     ap.add_argument("--limit", type=int, default=int(os.environ["LIMIT"]) if os.environ.get("LIMIT") else None)
     ap.add_argument("--workers", type=int, default=int(os.environ.get("EVAL_WORKERS", "8")))

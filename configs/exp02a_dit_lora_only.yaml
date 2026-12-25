@@ -1,0 +1,11 @@
+experiment: exp02a_dit_lora_only
+method: dit_lora_only
+training:
+  epochs: 5
+  stop_epoch: 5
+  scheduler_total_epochs: 5
+  gradient_accumulation_steps: 4
+  expected_global_batch: 8
+  uncheckpointed_single_blocks: 14
+  memory_budget_gib: 44.0
+  vram_reserve_leave_gib: 6.0

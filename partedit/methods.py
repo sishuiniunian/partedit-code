@@ -60,10 +60,16 @@ class MethodSpec:
                 ad = ImplicitColorTokenAdapter(
                     num_tokens=int(sub.get("num_tokens", 4)),
                     hidden_dim=int(sub.get("hidden_dim", 256)),
+                    arch=str(sub.get("arch", "mlp")),
                 )
                 ad.to(device=pipe.device, dtype=pipe.torch_dtype).requires_grad_(train)
                 dit.part_edit_implicit_color_token = ad
-            pipe.units.append(PartEditImplicitColorUnit(strict=strict_hex))
+            pipe.units.append(
+                PartEditImplicitColorUnit(
+                    strict=strict_hex,
+                    color_space=str(sub.get("color_space", "lab")),
+                )
+            )
 
         elif self.name == "vae_swatch":
             if dit is not None and not isinstance(dit.x_embedder, SwatchXEmbedder):
@@ -137,6 +143,7 @@ METHODS: dict[str, MethodSpec] = {
     "paint_anything": MethodSpec("paint_anything", sidecar_mode="paint_anything_prompt"),
     "color_controlnet": MethodSpec("color_controlnet", sidecar_mode="ctrl", find_unused_parameters=True, has_extra_modules=True),
     "text_lora": MethodSpec("text_lora", uses_text_trainer=True),
+    "dit_lora_only": MethodSpec("dit_lora_only"),
 }
 
 

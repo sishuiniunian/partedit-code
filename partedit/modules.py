@@ -38,6 +38,13 @@ def parse_hex_rgb(prompt: str, strict: bool = True) -> Optional[Tuple[int, int, 
     return (int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16))
 
 
+def hex_to_rgb_vec(prompt: str, strict: bool = True) -> Optional[torch.Tensor]:
+    rgb_i = parse_hex_rgb(prompt, strict=strict)
+    if rgb_i is None:
+        return None
+    return torch.tensor([[rgb_i[0] / 255.0, rgb_i[1] / 255.0, rgb_i[2] / 255.0]], dtype=torch.float32)
+
+
 def hex_to_lab_vec(prompt: str, strict: bool = True) -> Optional[torch.Tensor]:
     rgb_i = parse_hex_rgb(prompt, strict=strict)
     if rgb_i is None:
@@ -152,10 +159,18 @@ class PartEditSpatialShadingUnit(PipelineUnit):
 
 
 class ImplicitColorTokenAdapter(nn.Module):
-    def __init__(self, num_tokens: int = 4, hidden_dim: int = 256, out_dim: int = 4096):
+    def __init__(self, num_tokens: int = 4, hidden_dim: int = 256, out_dim: int = 4096, arch: str = "mlp"):
         super().__init__()
         self.num_tokens, self.hidden_dim, self.out_dim = int(num_tokens), int(hidden_dim), int(out_dim)
-        self.mlp = nn.Sequential(nn.Linear(3, self.hidden_dim), nn.SiLU(), nn.Linear(self.hidden_dim, self.num_tokens * self.out_dim))
+        self.arch = str(arch).lower()
+        if self.arch == "mlp":
+            self.mlp = nn.Sequential(nn.Linear(3, self.hidden_dim), nn.SiLU(), nn.Linear(self.hidden_dim, self.num_tokens * self.out_dim))
+        elif self.arch == "linear":
+            self.mlp = nn.Sequential(nn.Linear(3, self.num_tokens * self.out_dim))
+        elif self.arch == "mlp_linear":
+            self.mlp = nn.Sequential(nn.Linear(3, self.hidden_dim), nn.Linear(self.hidden_dim, self.num_tokens * self.out_dim))
+        else:
+            raise ValueError(f"Unknown ImplicitColorTokenAdapter arch={arch!r}")
         nn.init.zeros_(self.mlp[-1].weight); nn.init.zeros_(self.mlp[-1].bias)
 
     def forward(self, lab_vec: torch.Tensor) -> torch.Tensor:
@@ -165,14 +180,19 @@ class ImplicitColorTokenAdapter(nn.Module):
 
 
 class PartEditImplicitColorUnit(PipelineUnit):
-    def __init__(self, strict: bool = True):
-        super().__init__(take_over=True); self.strict = strict
+    def __init__(self, strict: bool = True, color_space: str = "lab"):
+        super().__init__(take_over=True)
+        self.strict = strict
+        self.color_space = str(color_space).lower()
+        if self.color_space not in ("lab", "rgb"):
+            raise ValueError(f"Unknown color_space={color_space!r}; expected 'lab' or 'rgb'")
 
     def process(self, pipe, inputs_shared, inputs_posi, inputs_nega):
         if isinstance(inputs_posi, dict) and "implicit_color_vec" not in inputs_posi:
-            lab = hex_to_lab_vec(inputs_posi.get("prompt", ""), strict=self.strict)
-            if lab is not None:
-                inputs_posi["implicit_color_vec"] = lab
+            fn = hex_to_lab_vec if self.color_space == "lab" else hex_to_rgb_vec
+            vec = fn(inputs_posi.get("prompt", ""), strict=self.strict)
+            if vec is not None:
+                inputs_posi["implicit_color_vec"] = vec
         return inputs_shared, inputs_posi, inputs_nega
 
 

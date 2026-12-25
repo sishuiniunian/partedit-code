@@ -22,7 +22,7 @@ logdir=run/'logs'
 logdir.mkdir(exist_ok=True,parents=True)
 size=os.getenv('SIDE','native')
 if size!='native':size=int(size)
-if size=='native' and key in ('q2511','q21'):
+if size=='native' and (key=='q2511' or job=='q21_swatch'):
     os.environ.setdefault('ACT_OFFLOAD','1')
 epochs=int(os.getenv('EPOCHS',5))
 if size!='native' and (size<256 or size%32): raise ValueError('SIDE must be a multiple of 32 >=256')
@@ -50,7 +50,7 @@ def sampling_config():
     existing=run/'config.json'
     if mode=='auto' and existing.exists():
         return json.loads(existing.read_text()).get('shape_batch',False)
-    return mode=='1' or (mode=='auto' and not sd and not cfg['train_limit'] and world==8)
+    return mode=='1' or (mode=='auto' and not sd and not cfg['train_limit'] and world>=2)
 
 def log(event,**info):
     global peak_reserved
@@ -91,7 +91,7 @@ def loading():
     slot=rank%slots
     before=time.monotonic()
     log('waiting_for_host_RAM',slot=slot,load_parallel=slots)
-    with (run/f"load{slot}.lock").open('w') as f:
+    with (run/f"load{slot}.lock").open('a+') as f:
         fcntl.flock(f,fcntl.LOCK_EX)
         acquired=time.monotonic()
         log('loading',model=key,slot=slot,wait_s=round(acquired-before,2),
@@ -221,7 +221,7 @@ def train(parts):
     policy=None
     blocks=0
     if not sd and cfg['act_offload']=='0' and os.getenv('ADAPTIVE_ACT','1')=='1':
-        policy=ActivationBudget(cap,float(os.getenv('ACT_TARGET_GIB',14 if size=='native' else 18 if key=='kontext' else 17)))
+        policy=ActivationBudget(cap,float(os.getenv('ACT_TARGET_GIB',15 if (size=='native' and key=='kontext') else 12 if (size=='native' and job=='q21') else 14 if size=='native' else 18 if key=='kontext' else 17)))
         blocks=policy.install(p.dit,key)
     log('ready',parameters=sum(v.numel() for v in params),layers=len(params)//2,
         blocks=blocks,adaptive=bool(policy),activation_target_GiB=policy.target if policy else 0,
@@ -398,7 +398,7 @@ def main():
     torch.cuda.set_per_process_memory_fraction(cap*GIB/total,rank)
     torch.manual_seed(seed)
     config=run/'config.json'
-    with (run/'config.lock').open('w') as f:
+    with (run/'config.lock').open('a+') as f:
         fcntl.flock(f,fcntl.LOCK_EX)
         if sampling_config():cfg['shape_batch']=True
         if config.exists() and json.loads(config.read_text())!=cfg:raise ValueError('Change TAG for a new configuration')

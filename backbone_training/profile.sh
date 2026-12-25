@@ -3,7 +3,8 @@ export PROFILE="${PROFILE:-remote}"
 case "$PROFILE" in
   remote)
     defaults=(q21 q21_swatch q2511 q2511_swatch kontext)
-    export ROOT="${ROOT:-$HOME/partedit_base_runs}" NPROC="${NPROC:-8}"
+    _DEF_GPU=$(nvidia-smi -L 2>/dev/null | grep -c "^GPU " || true); [[ "${_DEF_GPU:-0}" =~ ^[1-9][0-9]*$ ]] || _DEF_GPU=8
+    export ROOT="${ROOT:-${PARTEDIT_ROOT:-$HOME/partedit_base_runs}}" NPROC="${NPROC:-$_DEF_GPU}"
     ;;
   local)
     defaults=(sd15 sdxl)

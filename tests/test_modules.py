@@ -50,7 +50,7 @@ def _dummy_base_fn(dit, *args, fill_condition=None, prompt_emb=None, pooled_prom
 class ModulesTest(unittest.TestCase):
     def test_all_8_methods_registered_and_configs_valid(self):
         expected = {"sca_v1", "sca_v2", "rgb_precolor", "implicit_color_token",
-                    "vae_swatch", "paint_anything", "color_controlnet", "text_lora"}
+                    "vae_swatch", "paint_anything", "color_controlnet", "text_lora", "dit_lora_only"}
         self.assertEqual(set(METHODS.keys()), expected)
         for exp in ("exp01_rgb_precolor", "exp02_text_lora", "exp03_paint_anything", "exp04_color_token",
                     "exp05_controlnet", "exp06_vae_swatch", "exp07_sca_v1", "exp08_sca_v2"):

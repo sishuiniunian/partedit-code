@@ -395,7 +395,7 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--all", action="store_true"); ap.add_argument("--real-bench", action="store_true"); ap.add_argument("--check", action="store_true"); ap.add_argument("--allow-subset", action="store_true")
     ap.add_argument("--cache", choices=["all"] + sorted(CACHE_SUBDIRS)); ap.add_argument("--worker", action="store_true")
-    ap.add_argument("--resources", default=os.environ.get("PART_EDIT_RESOURCES", "/resources"))
+    ap.add_argument("--resources", default=(os.environ.get("PART_EDIT_RESOURCES") or os.environ.get("PARTEDIT_ROOT") or "/resources"))
     ap.add_argument("--num-shards", type=int, default=int(os.environ.get("NGPU", "8")))
     ap.add_argument("--limit", type=int, default=int(os.environ["LIMIT"]) if os.environ.get("LIMIT") else None)
     ap.add_argument("--suite-dir", default=None); ap.add_argument("--output", default=None)
