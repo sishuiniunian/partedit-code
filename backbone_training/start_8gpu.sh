@@ -1,15 +1,27 @@
 #!/usr/bin/env bash
 # Standalone job entry. The working directory should be on persistent storage.
 set -euo pipefail
-release=fe676fceb98077fd7f189f28cf43951ac2ee5102
+release=9ef5fad55ee4d176b3a05eefcf4ea01c58446d15
 if [[ ${1:-} == --resume ]]; then
   shift
   export PARTEDIT_RESUME=1
 fi
-export PARTEDIT_ROOT="${1:-${PARTEDIT_ROOT:-$PWD/partedit_8gpu}}"
-if [[ ${PARTEDIT_RESUME:-0} == 1 ]];then
-  if [[ ! -e "$PARTEDIT_ROOT/native/full/q21/complete_b966" && ! -s "$PARTEDIT_ROOT/native/full/q21/latest.pt" ]];then
-    echo "Missing first Qwen 2.1 run. Refusing to start it from scratch." >&2
+if [[ -n ${1:-} ]]; then
+  export PARTEDIT_ROOT="$1"
+elif [[ -z ${PARTEDIT_ROOT:-} ]]; then
+  if [[ -d "$PWD/native/full/q21" ]]; then
+    export PARTEDIT_ROOT="$PWD"
+  elif [[ -d "$PWD/partedit_8gpu/native/full/q21" ]]; then
+    export PARTEDIT_ROOT="$PWD/partedit_8gpu"
+  elif [[ -d "$HOME/partedit_base_runs/native/full/q21" ]]; then
+    export PARTEDIT_ROOT="$HOME/partedit_base_runs"
+  else
+    export PARTEDIT_ROOT="$PWD/partedit_8gpu"
+  fi
+fi
+if [[ ${PARTEDIT_RESUME:-0} == 1 ]]; then
+  if [[ ! -e "$PARTEDIT_ROOT/native/full/q21/complete_b966" && ! -s "$PARTEDIT_ROOT/native/full/q21/latest.pt" ]]; then
+    echo "Missing first Qwen 2.1 run under $PARTEDIT_ROOT. Refusing to start it from scratch." >&2
     exit 2
   fi
 fi
